@@ -181,7 +181,8 @@ export function parseBotRefUrl(value: string): { botId: string } | null {
 
 /** Even a link that fails strict parsing must never reach the shell as an external link. */
 export function looksLikeThreadRefUrl(value: string): boolean {
-  return value.trim().toLowerCase().startsWith(THREAD_URL_PREFIX);
+  const lower = value.trim().toLowerCase();
+  return lower.startsWith(THREAD_URL_PREFIX) || lower.startsWith(LEGACY_THREAD_URL_PREFIX);
 }
 
 export function isThreadUuid(value: string): boolean {

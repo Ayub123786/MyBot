@@ -144,9 +144,11 @@
   --color-inset: #08172c;
   --color-control: #143767;
   --color-hairline: #1e4479;
+  --color-surface: #0b2447;
   --color-ink: #f8fafc;
   --color-ink-secondary: #a2b4cd;
   --color-ink-tertiary: #97acc6;
+  --color-ink-muted: #a2b4cd;
   --color-accent: #e6b800;
   --color-accent-border: #f5c518;
   --color-focus: #e6b800;
@@ -217,9 +219,11 @@
   --color-inset: #08172c;
   --color-control: #143767;
   --color-hairline: #1e4479;
+  --color-surface: #0b2447;
   --color-ink: #f8fafc;
   --color-ink-secondary: #a2b4cd;
   --color-ink-tertiary: #97acc6;
+  --color-ink-muted: #a2b4cd;
   --color-accent: #e6b800;
   --color-accent-border: #f5c518;
   --color-accent-text: #fcd34d;

@@ -12,6 +12,7 @@ import {
   COMPANION_INSTALLATION_EXPIRY_FIELD,
   COMPANION_INSTALLATION_ID_FIELD,
   createCompanionAccountService,
+  DEFAULT_COMPANION_CONTROL_PLANE_URL,
   friendlyCompanionAccountError,
   managedEndpointNeed,
   resolveCompanionControlPlaneURL,
@@ -111,7 +112,7 @@ function signedCredentials(overrides = {}) {
 describe("Companion account service", () => {
   it("uses the packaged hosted default and only explicit safe development origins", () => {
     expect(resolveCompanionControlPlaneURL({ isPackaged: true, environment: {} })).toBe(
-      "https://accounts.openmausbot.com",
+      DEFAULT_COMPANION_CONTROL_PLANE_URL,
     );
     expect(resolveCompanionControlPlaneURL({
       isPackaged: false,

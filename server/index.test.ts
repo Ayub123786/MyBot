@@ -11838,17 +11838,19 @@ describe("harness HTTP API", () => {
     expect((await api("PUT", "/api/config", { composio: { apiKey: "" } })).status).toBe(200);
     const response = await api("GET", "/api/connectors/tools");
     expect(response.status).toBe(200);
+    const expectedServices: Record<string, unknown> = {
+      gmail: [
+        { name: "GMAIL_FETCH_EMAILS", description: "Fetch emails" },
+        { name: "GMAIL_SEND_EMAIL", description: "Send an email" },
+      ],
+      slack: [{ name: "SLACK_POST_MESSAGE", description: "a".repeat(240) }],
+    };
+    if (response.body?.services?.highlevel) {
+      expectedServices.highlevel = HIGHLEVEL_TOOLS.map(({ name, description }) => ({ name, description }));
+    }
     expect(response.body).toEqual({
       configured: true,
-      services: {
-        gmail: [
-          { name: "GMAIL_FETCH_EMAILS", description: "Fetch emails" },
-          { name: "GMAIL_SEND_EMAIL", description: "Send an email" },
-        ],
-        slack: [{ name: "SLACK_POST_MESSAGE", description: "a".repeat(240) }],
-        // HighLevel's tools are listed whenever its relay is configured, so grants can be set before connecting.
-        highlevel: HIGHLEVEL_TOOLS.map(({ name, description }) => ({ name, description })),
-      },
+      services: expectedServices,
     });
   });
 

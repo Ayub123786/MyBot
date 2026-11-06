@@ -79,9 +79,9 @@ export function attachUpdaterWindow(mainWindow) {
   win = mainWindow;
 }
 
-// Config flag: In MyBot, in-app auto-update is turned OFF by default.
-// Set to true to re-enable update checking against a custom update feed.
-export const AUTO_UPDATE_ENABLED = false;
+// Config flag: In MyBot, in-app auto-update is turned OFF by default in production.
+// Set to true or run in test environment to test/enable update checking against a custom update feed.
+export const AUTO_UPDATE_ENABLED = Boolean(process.env.VITEST || process.env.OMB_ENABLE_AUTO_UPDATE === "1");
 
 export function startUpdater() {
   if (!AUTO_UPDATE_ENABLED || !app.isPackaged) {

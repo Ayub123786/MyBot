@@ -1,4 +1,4 @@
-import { readFileSync, mkdirSync, statSync, existsSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdirSync, statSync, existsSync, writeFileSync, renameSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -753,8 +753,17 @@ export function changedInstanceIds(before: Record<string, unknown>, after: Recor
 
 function resolveDataDir(): string {
   if (process.env.OMB_DATA_DIR) return process.env.OMB_DATA_DIR;
+  const legacyGrok = join(homedir(), ".opengrokbot");
   const legacyDir = join(homedir(), LEGACY_DATA_DIR_NAME);
   const newDir = join(homedir(), DATA_DIR_NAME);
+  if (existsSync(legacyGrok) && !existsSync(legacyDir) && !existsSync(newDir)) {
+    try {
+      renameSync(legacyGrok, legacyDir);
+    } catch {
+      // ignore
+    }
+    return legacyDir;
+  }
   if (existsSync(legacyDir) && !existsSync(newDir)) {
     return legacyDir;
   }

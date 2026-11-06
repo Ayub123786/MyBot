@@ -48,7 +48,7 @@ describe("skin overlay chrome", () => {
   });
 
   it("paints Meadow's white page behind the caption buttons", () => {
-    expect(skinChrome("meadow")).toEqual({ color: "#ffffff", symbolColor: "#4d5a52" });
+    expect(skinChrome("meadow")).toEqual({ color: "#f1f5f9", symbolColor: "#4d5a52" });
     expect(isKnownSkin("meadow")).toBe(true);
   });
 

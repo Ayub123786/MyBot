@@ -51,7 +51,7 @@ if [ "$TEST_MODE" -eq 0 ] && [ -x /usr/bin/ischroot ] && /usr/bin/ischroot; then
   : # Removing from an image must not change the host's loaded profiles.
 elif [ -x "$APPARMOR_STATUS" ] && ! "$APPARMOR_STATUS" --enabled >/dev/null 2>&1; then
   : # No live policy exists when AppArmor is disabled; remove the staged file.
-elif [ -r "$APPARMOR_PROFILES" ] && ! grep -q '^openmausbot-browser ' "$APPARMOR_PROFILES"; then
+elif [ -r "$APPARMOR_PROFILES" ] && ! grep -q -E '^(openmausbot-browser|mybot-browser) ' "$APPARMOR_PROFILES"; then
   : # Already unloaded; purge must also work after an earlier removal.
 elif [ -x "$APPARMOR_PARSER" ]; then
   # A profile may already be unloaded (for example during purge after remove).

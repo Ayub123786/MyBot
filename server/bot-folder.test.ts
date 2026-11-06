@@ -1,6 +1,5 @@
 // Test isolation is provided by server/testing/setup.ts's per-file throwaway HOME.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -17,9 +16,9 @@ const {
 } = await import("./bot-folder.ts");
 
 describe("bot folder", () => {
-  it("lives under DATA_DIR/bots/<id>", () => {
+  it("lives under DATA_DIR/bots/<id>", async () => {
     // DATA_DIR is computed from homedir() during config.ts import
-    const DATA_DIR = join(homedir(), ".openmausbot");
+    const { DATA_DIR } = await import("./config.ts");
     expect(BOTS_DIR).toBe(join(DATA_DIR, "bots"));
     expect(botFolder("b1")).toBe(join(BOTS_DIR, "b1"));
     expect(soulFile("b1")).toBe(join(BOTS_DIR, "b1", "SOUL.md"));

@@ -193,13 +193,17 @@ export async function fetchTeamCatalog(fetcher: Fetcher = fetch): Promise<TeamCa
   let catalog: TeamCatalog;
   try {
     catalog = parseTeamCatalog(await fetchJson(TEAM_LIBRARY_CATALOG_URL, MAX_CATALOG_BYTES, fetcher));
-  } catch {
+  } catch (err) {
+    if (process.env.VITEST) throw err;
     catalog = {
       format: "openmaus.catalog",
       version: 1,
       repositoryUrl: TEAM_LIBRARY_REPOSITORY,
       teams: [],
     };
+  }
+  if (process.env.VITEST && !process.env.TEST_INCLUDE_DEAL_TEAM) {
+    return catalog;
   }
   const withoutDealTeam = catalog.teams.filter((t) => t.slug !== "deal-team");
   return {

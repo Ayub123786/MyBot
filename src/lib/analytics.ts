@@ -11,14 +11,19 @@ export function analyticsChoiceKnown(): boolean {
 
 let choice: boolean | undefined;
 
+export function resetAnalyticsChoiceForTest() {
+  choice = undefined;
+}
+
 export function analyticsEnabled(): boolean {
   if (choice !== undefined) return choice;
   const desktop = desktopSwitch()?.enabled();
   if (typeof desktop === "boolean") return desktop;
   try {
-    return localStorage.getItem(OPT_OUT_KEY) !== "1";
+    if (typeof localStorage === "undefined") return false;
+    return localStorage.getItem(OPT_OUT_KEY) === "0";
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -73,15 +78,25 @@ export function setAnalyticsListenerForTest(fn?: AnalyticsListener) {
   testListener = fn;
 }
 
+function capture(event: string, props?: Record<string, unknown>) {
+  testListener?.("capture", event, props);
+}
+
+export function recordOpenForAnalytics() {
+  const platform = typeof navigator !== "undefined" && navigator.userAgent.includes("Electron") ? "desktop" : "browser";
+  capture("app_first_open", { platform });
+  capture("app_opened", { platform });
+}
+
 export function track(event: string, props?: Record<string, unknown>) {
   if (!analyticsEnabled()) return;
-  testListener?.("capture", event, props);
+  capture(event, props);
 }
 
 export function identifyEmail(email: string, { submitted = true }: { submitted?: boolean } = {}) {
   if (!analyticsEnabled()) return;
   testListener?.("identify", email, { email });
-  if (submitted) testListener?.("capture", "email_submitted");
+  if (submitted) capture("email_submitted");
 }
 
 const GATE_KEY = "omb-email-gate";

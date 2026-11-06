@@ -1,9 +1,11 @@
+// @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
-import { analyticsEnabled, initAnalytics, optAction, setAnalyticsEnabled, track, identifyEmail } from "./analytics";
+import { analyticsEnabled, initAnalytics, optAction, setAnalyticsEnabled, track, identifyEmail, resetAnalyticsChoiceForTest } from "./analytics";
 
 describe("analytics in MyBot", () => {
   beforeEach(() => {
     localStorage.clear();
+    resetAnalyticsChoiceForTest();
   });
 
   it("is disabled by default", () => {

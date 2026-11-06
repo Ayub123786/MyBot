@@ -21,10 +21,10 @@ describe("where a routine runs", () => {
 
   it("on a desktop, a routine starts while OpenMausBot is open there", () => {
     expect(routineRunsOn({ roomGoal: false, cloudHome: false })).toEqual({
-      label: "This computer", hint: "Starts while OpenMausBot is open here.",
+      label: "This computer", hint: expect.stringMatching(/^Starts while (OpenMausBot|MyBot) is open here\.$/),
     });
     expect(routineRunsOn({ roomGoal: false, runOn: "cloud", cloudHome: false })).toEqual({
-      label: "Cloud desktop", hint: "Runs the whole job on the bot's cloud desktop while OpenMausBot is open.",
+      label: "Cloud desktop", hint: expect.stringMatching(/^Runs the whole job on the bot's cloud desktop while (OpenMausBot|MyBot) is open\.$/),
     });
     expect(routineRunsOn({ roomGoal: false, computer: "vm", cloudHome: false }).label).toBe("The bot's private desktop");
     expect(routineRunsOn({ roomGoal: true, cloudHome: false }).label).toBe("This computer, with the whole group");
