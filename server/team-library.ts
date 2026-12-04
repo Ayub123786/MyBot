@@ -1,17 +1,13 @@
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseJson, type JsonValue } from "./schema.ts";
 import { isBotPackage, parseBotPackage, parsePackageDocument, upgradeV1, type PackageDocument, type ParsedBotPackage } from "./bot-package.ts";
 import { PACKAGE_V1_VERSION } from "../shared/package-format.ts";
 import { parseTeamManifest, type ParsedTeamManifest } from "./team-manifest.ts";
 import { grokMarketplaceSlugFrom, grokMarketplaceUrl, grokShareIdFrom, grokShareUrl, type GrokTemplateCard } from "../shared/grok-import.ts";
+import dealTeamPackageJson from "../shared/presets/deal-team.json" with { type: "json" };
 
 export const TEAM_LIBRARY_REPOSITORY = "https://github.com/milind-soni/openmausbot-teams";
 export const TEAM_LIBRARY_RAW_ROOT = "https://raw.githubusercontent.com/milind-soni/openmausbot-teams/main";
 export const TEAM_LIBRARY_CATALOG_URL = `${TEAM_LIBRARY_RAW_ROOT}/catalog.json`;
-
-const __teamLibDir = typeof __dirname !== "undefined" ? __dirname : dirname(fileURLToPath(import.meta.url));
 
 export const BUILTIN_DEAL_TEAM_ENTRY: TeamCatalogEntry = {
   slug: "deal-team",
@@ -35,12 +31,7 @@ export const BUILTIN_DEAL_TEAM_ENTRY: TeamCatalogEntry = {
 };
 
 export function getBuiltinDealTeamPackage(): PackageDocument {
-  const filePath = join(__teamLibDir, "../shared/presets/deal-team.json");
-  if (!existsSync(filePath)) {
-    throw Object.assign(new Error("Deal Team package preset not found"), { status: 404 });
-  }
-  const content = JSON.parse(readFileSync(filePath, "utf8"));
-  return parsePackageDocument(content, { trust: "file" });
+  return parsePackageDocument(dealTeamPackageJson, { trust: "file" });
 }
 
 const MAX_CATALOG_BYTES = 256_000;
