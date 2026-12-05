@@ -23,11 +23,11 @@ describe("From Grok Bot", () => {
       card: { shareId: "d8OshqLZvtcKDcNluPuyo", name: "DOGE", creator: "Avid", description: "Audits your other bots.", url: "https://x.ai/bot/d8OshqLZvtcKDcNluPuyo" },
     });
     const shown = text(markup);
-    expect(shown).toContain("From Grok Bot");
+    expect(shown).toContain("From MyBot");
     expect(shown).toMatch(/DOGE by Avid Audits your other bots\. Start from description/);
-    expect(shown).toContain("Copy export prompt Paste this into your Grok Bot, then paste its reply here.");
-    expect(markup).toContain('aria-label="Reply from your Grok Bot"');
-    expect(markup).toContain('aria-label="Grok Bot share link"');
+    expect(shown).toContain("Copy export prompt Paste this into your MyBot, then paste its reply here.");
+    expect(markup).toContain('aria-label="Reply from your MyBot"');
+    expect(markup).toContain('aria-label="MyBot share link"');
   });
 
   it("offers the starter only once a card is loaded, and says when the prompt was copied", () => {
@@ -73,15 +73,15 @@ describe("From Grok Bot", () => {
     const markup = view({ card, cursor: { signedIn: false, waiting: false } });
     expect(markup.match(/viewBox="0 0 70 70"/g)).toHaveLength(3);
     expect(view({ bare: true }).match(/viewBox="0 0 70 70"/g)).toBeNull();
-    expect(text(view({ bare: true }))).not.toContain("From Grok Bot");
+    expect(text(view({ bare: true }))).not.toContain("From MyBot");
   });
 
   it("starts the shared flow on the link box, framed or bare", () => {
     const value = { state: { bots: [], config: {} }, dispatch: vi.fn() } as never;
     const flow = (bare: boolean) => renderToStaticMarkup(createElement(StoreContext.Provider, { value }, createElement(GrokImportFlow, { bare })));
-    expect(flow(false)).toContain('aria-label="Grok Bot share link"');
-    expect(text(flow(false))).toContain("From Grok Bot");
-    expect(text(flow(true))).not.toContain("From Grok Bot");
+    expect(flow(false)).toContain('aria-label="MyBot share link"');
+    expect(text(flow(false))).toContain("From MyBot");
+    expect(text(flow(true))).not.toContain("From MyBot");
     expect(flow(true)).toContain("Copy export prompt");
   });
 });

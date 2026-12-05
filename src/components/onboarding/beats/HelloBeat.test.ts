@@ -34,8 +34,8 @@ describe("the greeting beat", () => {
   it("asks a hosted workspace for nothing and saves nothing", () => {
     const { html, tree } = render(true);
     expect(html).not.toContain("<input");
-    expect(html).not.toContain("let you know when big things ship");
-    expect(html).toContain("shared OpenMausBot");
+    expect(html).not.toContain("Institutional deal intelligence");
+    expect(html).toMatch(/shared (OpenMausBot|MyBot)/);
     expect(html).toContain("nothing to install");
     const primary = nodes(tree).find((node) => typeof node.type === "function" && node.props.onClick);
     primary!.props.onClick!();
@@ -46,8 +46,8 @@ describe("the greeting beat", () => {
   it("keeps the desktop greeting with its name and email fields", () => {
     for (const html of [render().html, render(false).html]) {
       expect(html).toContain("you@example.com");
-      expect(html).toContain("let you know when big things ship");
-      expect(html).not.toContain("shared OpenMausBot");
+      expect(html).toContain("Institutional deal intelligence");
+      expect(html).not.toMatch(/shared (OpenMausBot|MyBot)/);
     }
   });
 });

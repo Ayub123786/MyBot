@@ -1060,7 +1060,7 @@ describe("structured tool execution boundaries", () => {
 
   it.each([
     { scenario: "duplicate call IDs", frames: [chunk({ tool_calls: [toolCall(), { ...toolCall(), index: 1 }] }, "tool_calls")] },
-    { scenario: "missing call ID", frames: [chunk({ tool_calls: [{ index: 0, type: "function", function: toolCall().function }] }, "tool_calls")] },
+    { scenario: "missing function name", frames: [chunk({ tool_calls: [{ index: 0, id: "call_write", type: "function", function: { arguments: "{}" } }] }, "tool_calls")] },
     { scenario: "changed call ID", frames: [chunk({ tool_calls: [toolCall()] }), chunk({ tool_calls: [{ index: 0, id: "a_different_call" }] }, "tool_calls")] },
     { scenario: "truncated tool completion", frames: [chunk({ tool_calls: [toolCall()] }, "length")] },
     { scenario: "tool finish without a call", frames: [chunk({}, "tool_calls")] },

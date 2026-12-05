@@ -73,7 +73,7 @@ describe("pinned attention panel", () => {
   it("collapses to the header row plus the empty label when nothing is active", () => {
     const { markup } = renderPanel([]);
     expect(markup).toContain("Active Threads");
-    expect(markup).toContain("No active threads");
+    expect(markup).toContain("No active deal workflows");
     expect(markup).not.toContain("Review permission");
   });
 
@@ -94,7 +94,7 @@ describe("pinned attention panel", () => {
 
   it("shows the empty label only when expanded", () => {
     const { markup } = renderPanel([], { collapsed: true });
-    expect(markup).not.toContain("No active threads");
+    expect(markup).not.toContain("No active deal workflows");
   });
 
   it("toggles from the collapse/expand control", () => {

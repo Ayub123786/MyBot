@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: mybot
+    runtime: docker
+    dockerfilePath: ./Dockerfile.render
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: mybot-data
+      mountPath: /data
+      sizeGB: 10
+    envVars:
+      - key: OMB_DATA_DIR
+        value: /data/.openmausbot
+      - key: OMB_STATIC_DIR
+        value: /app/dist
+      - key: OMB_PORT
+        value: "8799"
+      - key: OMB_WEBHOOK_PORT
+        value: "8800"
+      - key: OMB_LOOPBACK_TRUST
+        value: "service"
+      - key: OMB_SEED_DEAL_TEAM
+        value: "1"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: mybot-deal-documents
+      - key: OMB_PUBLIC_URL
+        sync: false
+      - key: OMB_SIGNIN_EMAILS
+        sync: false

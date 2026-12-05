@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { DATA_DIR } from "./config.ts";
+import { queueSupabaseMessageSync, queueSupabaseThreadLeafSync, queueSupabaseThreadsDelete } from "./supabase.ts";
 import { peerProvenanceAuthor, type WorkOrigin } from "./peer-provenance.ts";
 import type { ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
 import type { Message } from "./store.ts";
@@ -451,6 +452,7 @@ export function insertMessage(threadId: string, message: Message): void {
   db()
     .prepare(UPSERT_MESSAGE)
     .run(threadId, message.id, message.at, message.role, message.kind, message.text ?? null, JSON.stringify(message));
+  queueSupabaseMessageSync(threadId, message);
 }
 
 /** `relinked`: adds `messages` to a conversation that has rows; each row it names changes only its parentId, and an id it already has fails the whole import. */
@@ -482,6 +484,7 @@ export function updateMessage(threadId: string, message: Message): void {
   db()
     .prepare("UPDATE messages SET at = ?, role = ?, kind = ?, text = ?, json = ? WHERE thread_id = ? AND id = ?")
     .run(message.at, message.role, message.kind, message.text ?? null, JSON.stringify(message), threadId, message.id);
+  queueSupabaseMessageSync(threadId, message);
 }
 
 export function workingGoalRunMessages(): Array<{ threadId: string; message: Message }> {
@@ -584,6 +587,7 @@ export function setActiveLeaf(threadId: string, leafId: string | null): void {
         "ON CONFLICT(thread_id) DO UPDATE SET active_leaf_id = excluded.active_leaf_id",
     )
     .run(threadId, leafId);
+  queueSupabaseThreadLeafSync(threadId, leafId);
 }
 
 /** Each conversation's newest stored row, by its row number, and how many rows it has: what Send to My Cloud compares with what it sent. */
@@ -658,6 +662,7 @@ export function deleteThreads(threadIds: readonly string[], beforeCommit?: () =>
     for (const id of threadIds) for (const statement of statements) statement.run(id);
     beforeCommit?.();
   });
+  queueSupabaseThreadsDelete(threadIds);
 }
 
 /** Option-card rows whose card names one of `tools`, oldest first; the caller judges each card itself. */

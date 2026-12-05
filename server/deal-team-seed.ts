@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve, sep } from "node:path";
 import { importPackageDocument, type PackageImportDeps } from "./package-import.ts";
 import { getBuiltinDealTeamPackage } from "./team-library.ts";
 
@@ -19,13 +20,24 @@ export interface SeedDealTeamResult {
   groupsAdded: number;
 }
 
+function isIsolatedTestEnvironment(dataDir: string): boolean {
+  if (process.env.VITEST || process.env.OMB_TEST_SEALED_PATH || process.env.OMB_TEST_INTERNAL_CAPABILITY_KEY) {
+    return true;
+  }
+  const tempRoot = resolve(tmpdir());
+  const resolvedDir = resolve(dataDir);
+  if (resolvedDir === tempRoot || resolvedDir.startsWith(`${tempRoot}${sep}`)) {
+    return true;
+  }
+  return Object.keys(process.env).some((key) => key.startsWith("FAKE_") || key.startsWith("OMB_TEST_"));
+}
+
 /** Seeds the 9 institutional finance and due-diligence Deal Team bots once per workspace. */
 export function seedBuiltinDealTeam(options: SeedDealTeamOptions): SeedDealTeamResult {
-  if (
-    (!options.allowInTest && process.env.VITEST) ||
-    process.env.OMB_TEST_SEALED_PATH ||
-    process.env.OMB_SEED_DEAL_TEAM === "0"
-  ) {
+  if (process.env.OMB_SEED_DEAL_TEAM === "0") {
+    return { seeded: false, botsAdded: 0, groupsAdded: 0 };
+  }
+  if (!options.allowInTest && process.env.OMB_SEED_DEAL_TEAM !== "1" && isIsolatedTestEnvironment(options.dataDir)) {
     return { seeded: false, botsAdded: 0, groupsAdded: 0 };
   }
 

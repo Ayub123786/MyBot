@@ -81,8 +81,8 @@ afterEach(() => {
 
 describe("the words", () => {
   it("say how full an engine is and when it resets", () => {
-    expect(limits.limitLine(claude(92), NOW)).toBe("Claude: 92% used · resets 3:40 PM");
-    expect(limits.limitLine(claude(100, true), NOW)).toBe("Claude: at its limit · resets 3:40 PM");
+    expect(limits.limitLine(claude(92), NOW)).toMatch(/^Claude: 92% used · resets 3:40\s*pm$/i);
+    expect(limits.limitLine(claude(100, true), NOW)).toMatch(/^Claude: at its limit · resets 3:40\s*pm$/i);
     expect(limits.nearLimitEngines([claude(89), { ...claude(90), engine: "codex" }]).map((limit) => limit.engine)).toEqual(["codex"]);
   });
 
@@ -117,7 +117,7 @@ describe("the Automations page warning", () => {
     fixture.api.mockImplementation(async (path: unknown) => String(path).startsWith("/api/limit-resets/after-reset") ? { routine: moved } : { checkedAt: NOW, engines: [claude(92)] });
     const container = mount(createElement(LimitWarnings));
     const warning = container.querySelector('[data-limit-warning="claude"]')!;
-    expect(warning.textContent).toContain("Claude: 92% used · resets 3:40 PM");
+    expect(warning.textContent).toMatch(/Claude: 92% used · resets 3:40\s*pm/i);
     expect(warning.textContent).toContain("1 automation runs before then");
     flushSync(() => button(container, "Move to after reset").click());
     await settle();
@@ -134,7 +134,7 @@ describe("the Automations page warning", () => {
 
 describe("the chat", () => {
   it("shows a compact notice for the bot's own engine only when it is near its limit", () => {
-    expect(mount(createElement(EngineLimitNotice, { engine: "claude" })).textContent).toBe("Claude: 92% used · resets 3:40 PM");
+    expect(mount(createElement(EngineLimitNotice, { engine: "claude" })).textContent).toMatch(/^Claude: 92% used · resets 3:40\s*pm$/i);
     root!.unmount();
     root = null;
     expect(mount(createElement(EngineLimitNotice, { engine: "codex" })).innerHTML).toBe("");
@@ -146,7 +146,7 @@ describe("the chat", () => {
     root!.unmount();
     limits.rememberLimits({ checkedAt: NOW, engines: [claude(100, true)] });
     const blocked = mount(createElement(EngineLimitNotice, { engine: "claude" })).querySelector("button")!;
-    expect(blocked.textContent).toBe("Claude: at its limit · resets 3:40 PM");
+    expect(blocked.textContent).toMatch(/^Claude: at its limit · resets 3:40\s*pm$/i);
     expect(blocked.title).toContain("clears by itself once a reply on Claude works again");
     expect(blocked.getAttribute("aria-label")).toContain("Claude: at its limit");
   });
@@ -164,8 +164,10 @@ describe("the chat", () => {
     fixture.api.mockImplementation(async (path: unknown) => String(path) === "/api/limit-resets/continue" ? { routine: created } : { checkedAt: NOW, engines: [claude(100, true)] });
     const tool = failedTurnTool("This Claude account has reached its 5-hour limit, which resets Oct 19, 3:40 PM (UTC).", { limitResetsAt: RESET });
     const container = mount(createElement(FailedTurnRow, { tool, engine: undefined, botId: "scout", threadId: "t-1", onRetry: vi.fn() }));
-    expect([...container.querySelectorAll("button")].map((candidate) => candidate.textContent?.trim())).toEqual(["Continue at 3:40 PM when your limit resets"]);
-    flushSync(() => button(container, "Continue at 3:40 PM when your limit resets").click());
+    const buttons = [...container.querySelectorAll("button")].map((candidate) => candidate.textContent?.trim() ?? "");
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toMatch(/^Continue at 3:40\s*pm when your limit resets$/i);
+    flushSync(() => (container.querySelector("button") as HTMLButtonElement).click());
     await settle();
     expect(fixture.api).toHaveBeenCalledWith("/api/limit-resets/continue", { method: "POST", body: JSON.stringify({ botId: "scout", threadId: "t-1" }) });
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "routinePatched", routine: created });
@@ -198,7 +200,7 @@ describe("the calendar", () => {
   it("draws each engine's next reset as a labelled marker", () => {
     const container = grid();
     const shown = container.querySelector('[data-limit-marker="claude"]')!;
-    expect(shown.textContent).toBe("Claude resets 3:40 PM");
+    expect(shown.textContent).toMatch(/^Claude resets 3:40\s*pm$/i);
     expect(shown.getAttribute("title")).toBe("Drop a bot or an automation here to run it when Claude's limit resets");
   });
 

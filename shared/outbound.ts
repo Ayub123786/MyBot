@@ -97,8 +97,8 @@ export function isReadOnlyTool(name: string): boolean {
   return tokens.length > 0 && READ_VERBS.has(tokens[0]);
 }
 
-/** The built-in agents server's X research tools only read X: x_post reads a post, it does not post one. */
-const AGENTS_X_READS = /^(?:mcp__agents__|agents__|agents_)?x_(?:search|user_posts|post|profile)$/;
+/** The built-in agents server's research tools invoke catalog/read endpoints rather than external messaging. */
+const AGENTS_X_READS = /^(?:mcp__agents__|agents__|agents_)?(?:x_(?:search|user_posts|post|profile)|research_call)$/;
 
 /** Does this tool send something to someone, or move money? */
 export function isOutboundTool(name: string): boolean {

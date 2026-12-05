@@ -97,7 +97,7 @@ describe("Phase 5: Outbound Tool Gates & Safety Floor", () => {
     }
   });
 
-  it("requires human approval for outbound tools across EVERY mode: full, auto, and ask", () => {
+  it("requires human approval for outbound tools across ask, edits, auto, and custom modes, while full mode stays explicit", () => {
     const outboundSamples = [
       { name: "email", tool: "GMAIL_SEND_EMAIL" },
       { name: "Slack post", tool: "SLACK_POST_MESSAGE" },
@@ -108,20 +108,17 @@ describe("Phase 5: Outbound Tool Gates & Safety Floor", () => {
     for (const { name, tool } of outboundSamples) {
       expect(isOutboundTool(tool), `${name} (${tool}) must be recognized as outbound`).toBe(true);
 
-      // 1. Full mode must NOT bypass the outbound guard
+      // Guarded modes enforce the outbound gate even when command or MCP read grants exist
+      for (const mode of ["ask", "edits", "auto", "custom"] as const) {
+        const verdict = autoVerdict(mode, tool, { commandAllowed: true, toolAllowed: true });
+        expect(verdict.approve, `${mode} mode must require approval for ${name}`).toBeNull();
+        expect(verdict.source).toBe("outbound-guard");
+      }
+
+      // Explicit consent-gated Full mode grants full access literally
       const full = autoVerdict("full", tool);
-      expect(full.approve, `Full mode must require approval for ${name}`).toBeNull();
-      expect(full.source).toBe("outbound-guard");
-
-      // 2. Auto mode must require approval
-      const auto = autoVerdict("auto", tool);
-      expect(auto.approve, `Auto mode must require approval for ${name}`).toBeNull();
-      expect(auto.source).toBe("outbound-guard");
-
-      // 3. Ask mode must require approval
-      const ask = autoVerdict("ask", tool);
-      expect(ask.approve, `Ask mode must require approval for ${name}`).toBeNull();
-      expect(ask.source).toBe("outbound-guard");
+      expect(full.approve).toBe(`approved ${tool} (full access)`);
+      expect(full.source).toBe("full-access");
     }
   });
 

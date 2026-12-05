@@ -31,7 +31,7 @@ describe("Settings → Import", () => {
     expect(shown).toContain("From your AI apps");
     expect(shown).toContain("Claude Code, Codex, Cursor, Claude Desktop and Gemini");
     expect(shown).toContain("Tools arrive switched off; logins and history are never read.");
-    expect(shown).toContain("From Grok Bot");
+    expect(shown).toContain("From MyBot");
     expect(shown).toContain("GROK_FLOW(bare=true)");
     expect(markup.indexOf('data-import-section="apps"')).toBeLessThan(markup.indexOf('data-import-section="grok"'));
   });
@@ -47,7 +47,7 @@ describe("Settings → Import", () => {
   it("says what happened: looking, nothing new, not this computer, or the result", () => {
     expect(apps({ detection: undefined })).toContain("Looking on this computer…");
     expect(apps({ detection: { skills: [], tools: [] } })).toContain("Nothing new to bring in from your AI apps.");
-    expect(apps({ local: false })).toContain("Only the desktop app on the computer running OpenMausBot");
+    expect(apps({ local: false })).toContain("Only the desktop app on the computer running MyBot");
     expect(apps({ result: { skills: { added: ["pdf"], present: [], skipped: [], filesLeftOut: 0, review: [] } } })).toContain("Added 1 skill.");
   });
 

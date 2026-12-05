@@ -78,7 +78,7 @@ describe("sidebar bot threads", () => {
     expect(folderToggle).not.toContain("hover:bg-");
     expect(markup.indexOf('aria-label="Collapse Research threads"')).toBeLessThan(markup.indexOf('data-sidebar-folder-label="research"'));
     expect(markup).toContain("Threads");
-    expect(markup).toContain("No threads yet");
+    expect(markup).toContain("No active diligence threads");
     expect(markup).not.toContain("disabled");
     expect(markup).not.toContain("test");
     expect(markup).toContain('data-sidebar-thread-row="idle" aria-current="page"');

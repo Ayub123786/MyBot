@@ -35,6 +35,7 @@ const memoryStorage = {
 
 beforeEach(() => {
   storage.clear();
+  storage.set("omb-analytics-opt-out", "0");
   tracked.length = 0;
   vi.stubGlobal("localStorage", memoryStorage);
 });
@@ -177,6 +178,7 @@ function hostileSources(overrides: Partial<UsageSources> = {}): UsageSources & {
 async function freshModules() {
   vi.resetModules();
   const analytics = await import("./analytics");
+  analytics.resetAnalyticsChoiceForTest();
   const snapshot = await import("./usage-snapshot");
   return { analytics, snapshot };
 }
@@ -232,7 +234,8 @@ describe("the daily usage snapshot", () => {
   });
 
   it("sends once per page load when storage throws, through the page's own memory", async () => {
-    const { snapshot } = await freshModules();
+    const { analytics, snapshot } = await freshModules();
+    analytics.setAnalyticsEnabled(true);
     vi.stubGlobal("localStorage", { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); } });
     expect(await snapshot.sendDailySnapshot(hostileState(), hostileSources(), DAY)).toBe(true);
     expect(await snapshot.sendDailySnapshot(hostileState(), hostileSources(), DAY + 1_000)).toBe(false);

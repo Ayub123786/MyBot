@@ -187,7 +187,7 @@ describe("the import step", () => {
 
   it("offers an optional Grok Bot row that opens the same Grok import inline, and closes again", () => {
     const closed = render();
-    expect(closed.html).toContain("Have a Grok Bot? Paste its link");
+    expect(closed.html).toContain("Have a MyBot? Paste its link");
     expect(closed.html).not.toContain("GROK_FLOW");
     expect(closed.html.match(/type="checkbox"/g)).toHaveLength(2);
     expect(closed.grok!.props.open).toBe(false);

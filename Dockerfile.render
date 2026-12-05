@@ -1,0 +1,60 @@
+# Render single-container image: bundles Caddy (0.0.0.0:$PORT -> 127.0.0.1:8799)
+# alongside the built Node server and static UI so Render Web Services work
+# out of the box without exposing 127.0.0.1 directly.
+
+FROM caddy:2.10.2 AS edge
+RUN cp /usr/bin/caddy /caddy
+
+FROM node:24-bookworm-slim AS build
+WORKDIR /src
+RUN npm install -g pnpm@10.33.0
+ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/docs/package.json ./apps/docs/package.json
+COPY cloudflare/control-plane/package.json ./cloudflare/control-plane/package.json
+COPY scripts/install-git-hooks.mjs ./scripts/install-git-hooks.mjs
+RUN pnpm install --frozen-lockfile
+COPY . .
+RUN node scripts/prepare-duckdb.mjs && chmod -R go-w dist-native/duckdb
+RUN pnpm build:server && pnpm exec vite build && chmod -R go-w dist dist-server skills
+
+FROM node:24-bookworm-slim AS runtime
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates curl git \
+    libxcb-shm0 libx11-xcb1 libx11-6 libxcb1 libxext6 libxrandr2 \
+    libxcomposite1 libxcursor1 libxdamage1 libxfixes3 libxi6 libgtk-3-0 \
+    libpangocairo-1.0-0 libpango-1.0-0 libatk1.0-0 libcairo-gobject2 \
+    libcairo2 libgdk-pixbuf-2.0-0 libxrender1 libasound2 libfreetype6 \
+    libfontconfig1 libdbus-1-3 libnss3 libnss3-tools libnspr4 \
+    libatk-bridge2.0-0 libdrm2 libxkbcommon0 libatspi2.0-0 libcups2 \
+    libxshmfence1 libgbm1 fonts-noto-color-emoji fonts-noto-cjk fonts-freefont-ttf \
+  && rm -rf /var/lib/apt/lists/* \
+  && useradd --create-home --home-dir /data --shell /bin/bash maus
+
+COPY --from=edge /caddy /usr/local/bin/caddy
+
+ARG ENGINES=""
+RUN if [ -n "$ENGINES" ]; then HOME=/tmp/omb-build-home npm install -g $ENGINES && rm -rf /tmp/omb-build-home /tmp/node-compile-cache; fi
+
+WORKDIR /app
+COPY --from=build --chown=maus:maus /src/dist-native/duckdb/linux-x64 ./duckdb
+COPY --from=build --chown=maus:maus /src/dist-server ./dist-server
+COPY --from=build --chown=maus:maus /src/dist ./dist
+COPY --from=build --chown=maus:maus /src/skills ./skills
+COPY --chown=maus:maus deploy/render/Caddyfile ./render/Caddyfile
+COPY --chown=maus:maus scripts/render-start.sh ./render/start.sh
+RUN sed -i 's/\r$//' ./render/start.sh ./render/Caddyfile && chmod +x ./render/start.sh && caddy validate --config /app/render/Caddyfile --adapter caddyfile
+
+ENV HOME=/data \
+    OMB_DUCKDB_DIR=/app/duckdb \
+    OMB_DATA_DIR=/data/.openmausbot \
+    OMB_STATIC_DIR=/app/dist \
+    OMB_PORT=8799 \
+    OMB_WEBHOOK_PORT=8800 \
+    NODE_ENV=production
+
+VOLUME ["/data"]
+EXPOSE 8080
+USER maus
+
+CMD ["/bin/sh", "/app/render/start.sh"]

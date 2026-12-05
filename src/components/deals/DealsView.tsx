@@ -21,6 +21,7 @@ import {
 
 import { cn } from "@/lib/cn";
 import { useStore } from "@/state/store";
+import { Select } from "@/components/Select";
 
 export interface DealDocument {
   id: string;
@@ -401,17 +402,13 @@ export function DealsView() {
         {/* Deal Selector & New Deal Button */}
         <div className="flex items-center gap-2.5">
           {deals.length > 0 && (
-            <select
-              value={selectedDealId}
-              onChange={(e) => setSelectedDealId(e.target.value)}
-              className="rounded-lg border border-edge bg-raised px-3 py-1.5 font-medium text-ink text-xs focus:outline-none focus:ring-1 focus:ring-accent"
-            >
+            <Select size="sm" aria-label="Select deal" value={selectedDealId} onChange={(e) => setSelectedDealId(e.target.value)}>
               {deals.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.targetCompany} ({d.stage})
                 </option>
               ))}
-            </select>
+            </Select>
           )}
 
           <button
@@ -1063,18 +1060,14 @@ export function DealsView() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-ink">Stage</label>
-                  <select
-                    value={newDealForm.stage}
-                    onChange={(e) => setNewDealForm({ ...newDealForm, stage: e.target.value as DealRecord["stage"] })}
-                    className="mt-1 w-full rounded-lg border border-edge bg-raised px-3 py-2 text-ink focus:outline-none focus:ring-1 focus:ring-accent"
-                  >
+                  <Select value={newDealForm.stage} onChange={(e) => setNewDealForm({ ...newDealForm, stage: e.target.value as DealRecord["stage"] })} className="mt-1 w-full">
                     <option value="Seed">Seed</option>
                     <option value="Series A">Series A</option>
                     <option value="Series B">Series B</option>
                     <option value="Growth">Growth</option>
                     <option value="Buyout">Buyout</option>
                     <option value="PE">Private Equity</option>
-                  </select>
+                  </Select>
                 </div>
 
                 <div>

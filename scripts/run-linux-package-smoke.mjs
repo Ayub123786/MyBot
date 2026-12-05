@@ -116,7 +116,7 @@ if (process.exitCode === undefined) {
         ...process.env,
         XDG_RUNTIME_DIR: runtimeDirectory,
         OMB_SMOKE_HARD_DEATH: "1",
-        OMB_SMOKE_EXECUTABLE: path.join(root, "release", "linux-unpacked", "openmausbot"),
+        OMB_SMOKE_EXECUTABLE: unpackedBin,
       },
       stdio: "inherit",
     },

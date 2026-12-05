@@ -6,6 +6,7 @@ import { DATA_DIR, loadConfig } from "./config.ts";
 import { extractDocumentContent, type ExtractedTable } from "./deal-document-extractor.ts";
 import { findFinancialIdentifiers, redactFinancialIdentifiers, confidentialModePromptFilter } from "./redact.ts";
 import { appendAuditLog } from "./audit-log.ts";
+import { queueSupabaseDealDelete, queueSupabaseDealDocSync, queueSupabaseDealSync } from "./supabase.ts";
 
 export const DEALS_DIR = join(DATA_DIR, "deals");
 
@@ -153,6 +154,7 @@ export function saveDeal(deal: Deal): void {
   mkdirSync(join(dir, "extracted"), { recursive: true, mode: 0o700 });
   const metaPath = join(dir, "deal.json");
   writeFileSync(metaPath, JSON.stringify(deal, null, 2), "utf8");
+  queueSupabaseDealSync(deal as unknown as Record<string, unknown>);
 }
 
 /**
@@ -262,6 +264,7 @@ export function deleteDeal(dealId: string): void {
   if (existsSync(dir)) {
     rmSync(dir, { recursive: true, force: true });
   }
+  queueSupabaseDealDelete(dealId);
 }
 
 /**
@@ -349,7 +352,7 @@ export function addDealDocument(
   deal.documents.push(doc);
   deal.updatedAt = new Date().toISOString();
   saveDeal(deal);
-
+  queueSupabaseDealDocSync(dealId, doc as unknown as Record<string, unknown>, fileBytes, sanitizedName);
   appendAuditLog({
     botId: "data-room",
     botName: "Data Room Ingestion",
@@ -1266,17 +1269,12 @@ Recommended for immediate partner approval. Closing subject to formal review of 
   saveDeal(sampleDeal);
 }
 
-export type DealRecord = Deal & {
-  targetCompany?: string;
-  findings?: DealFinding[];
-};
-
+export type DealRecord = Deal & { targetCompany?: string; findings?: DealFinding[] };
 export const generateDocx = exportMemoDocx;
 export const buildDocxArchive = exportMemoDocx;
 export const generateDealMemoHtml = exportMemoPdfHtml;
 export const generateDealMemoPdf = exportMemoPdf;
 export const buildPdfDocument = exportMemoPdf;
-
 export function createDealStore(baseDir?: string) {
   const root = baseDir ? resolve(baseDir) : DEALS_DIR;
   mkdirSync(root, { recursive: true, mode: 0o700 });

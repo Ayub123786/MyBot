@@ -70,6 +70,8 @@ await build({
   format: "esm",
   outbase: server,
   outdir: join(root, "dist-server"),
+  // pg checks pg-native optionally and falls back to pure JS when absent.
+  external: ["pg-native"],
   // Written after tsc, replacing its output for these entry points.
   allowOverwrite: true,
   logLevel: "info",

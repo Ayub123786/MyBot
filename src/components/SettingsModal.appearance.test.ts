@@ -147,7 +147,7 @@ describe("Settings → Appearance", () => {
     expect(html).toContain('aria-label="Pinned bots as circles"');
     expect(html).toContain('aria-label="Universal pins"');
     expect(html).toContain("from every group");
-    expect(html).toContain("like Grok Bot");
+    expect(html).toContain("like MyBot");
     expect(html).toContain('aria-label="Show tool calls in chat"');
     expect(html).toContain("on this device only");
     expect(html).toContain("all conversation history and running work");
@@ -384,7 +384,7 @@ describe("Settings → Appearance", () => {
       expect(html).toContain('aria-label="Pinned bots as circles"');
       expect(html).toContain('aria-label="Universal pins"');
       expect(html).toContain("from every group");
-      expect(html).toContain("like Grok Bot");
+      expect(html).toContain("like MyBot");
       expect(html).toContain("all conversation history and running work");
       expect(html).not.toContain("settings.threadDisplay");
     } finally {
@@ -423,7 +423,7 @@ describe("Settings → Appearance", () => {
   it("offers personal Cloud separately and only through the local desktop bridge", () => {
     fixture.section = "cloudAccount";
     vi.stubGlobal("window", { ogb: { cloudAccount: {} } });
-    expect(render()).toContain('<option value="cloudAccount" selected="">MausBot Cloud</option>');
+    expect(render()).toContain('<option value="cloudAccount" selected="">MyBot Cloud</option>');
     expect(render()).toContain("Free local use");
     fixture.section = "appearance";
     vi.stubGlobal("window", {}); expect(render()).not.toContain('<option value="cloudAccount"');

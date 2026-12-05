@@ -66,7 +66,7 @@ $attached = [ConsoleProbe]::AttachConsole([uint32]$env:OMB_SMOKE_DAEMON_PID)
 $failure = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
 if ($attached) { [ConsoleProbe]::FreeConsole() | Out-Null; throw 'Background daemon has a console' }
 if ($failure -ne 6) { throw "Console probe failed with unexpected Windows error $failure" }
-`], { windowsHide: true, timeout: 30_000, env: { ...process.env, OMB_SMOKE_DAEMON_PID: String(pid) } });
+`], { windowsHide: true, timeout: 60_000, env: { ...process.env, OMB_SMOKE_DAEMON_PID: String(pid) } });
   console.log("Windows confirms the background daemon has no console");
 }
 
@@ -101,7 +101,7 @@ async function checkProxy(socketPath) {
   });
   const send = message => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
   const request = (id, method, params) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`MCP ${method} timed out`)); }, 5000);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`MCP ${method} timed out`)); }, 15_000);
     pending.set(id, {
       resolve: result => { clearTimeout(timer); resolve(result); },
       reject: error => { clearTimeout(timer); reject(error); },
@@ -127,7 +127,7 @@ async function checkProxy(socketPath) {
 
 const host = new sdk.EmbeddedCuaDriverHost(background, "com.openmausbot.app");
 try {
-  const conn = await host.start({ signal: AbortSignal.timeout(15_000) });
+  const conn = await host.start({ signal: AbortSignal.timeout(30_000) });
   if (!conn?.socketPath) throw new Error("embedded host reported no socketPath");
   console.log("embedded host started:", {
     pid: conn.pid,

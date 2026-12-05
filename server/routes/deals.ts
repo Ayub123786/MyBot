@@ -181,8 +181,9 @@ export function createDealRoutes(deps: DealRouteDeps = {}): RouteHandler {
 
         res.writeHead(200, {
           "content-type": doc.mime || "application/octet-stream",
-          "content-disposition": `attachment; filename="${doc.fileName}"`,
+          "content-disposition": `attachment; filename="${doc.fileName.replace(/["\r\n]/g, "_")}"`,
           "content-length": String(doc.bytes),
+          "x-content-type-options": "nosniff",
         });
         createReadStream(docFile).pipe(res);
         return;

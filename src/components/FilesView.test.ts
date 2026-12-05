@@ -56,7 +56,7 @@ describe("Shared with the Cloud", () => {
     await mount();
     expect(page()).toContain("Files");
     expect(page()).toContain("Cloud bots can use these folders, even when this computer is off. They never change your files here.");
-    expect(page()).toContain("Nothing shared yet.");
+    expect(page()).toContain("No data room documents uploaded yet. Upload PDF, DOCX, XLSX, or CSV files.");
     expect(button("Add a folder")).toBeTruthy();
     expect(page()).not.toMatch(/sync/i);
   });
@@ -94,7 +94,7 @@ describe("Shared with the Cloud", () => {
     await click("Stop sharing", row("missing"));
     await click("Stop sharing", dialog()!);
     expect(bridge.stopSharing).toHaveBeenCalledExactlyOnceWith("f-missing");
-    expect(page()).toContain("Nothing shared yet.");
+    expect(page()).toContain("No data room documents uploaded yet. Upload PDF, DOCX, XLSX, or CSV files.");
   });
 
   it("the ⋯ menu opens the folder here or stops sharing it", async () => {
@@ -152,7 +152,7 @@ describe("Add a folder", () => {
 
   it.each([
     ["too-broad", "That folder is too big to share. Choose a folder inside it, like one in Documents."],
-    ["app-data", "That's MausBot's own folder. Choose another one."],
+    ["app-data", "That's MyBot's own folder. Choose another one."],
     ["already-shared", "This folder is already shared."],
     ["not-a-folder", "Choose a folder."],
     ["private", "That folder holds private keys or settings, so it isn't shared. Choose another one."],
@@ -212,7 +212,7 @@ describe("Your bots' work", () => {
     bridge.setOutputs.mockResolvedValue({ ...base, outputs: { ...base.outputs, enabled: true } });
     await mount();
     expect(page()).toContain("Save what Cloud bots make to this computer");
-    expect(page()).toContain("In Documents › MausBot, one folder for each bot.");
+    expect(page()).toContain("In Documents › MyBot, one folder for each bot.");
     expect(button("Open folder")).toBeUndefined();
     const toggle = document.querySelector<HTMLButtonElement>('[role="switch"]')!;
     expect(toggle.getAttribute("aria-checked")).toBe("false");
@@ -221,8 +221,8 @@ describe("Your bots' work", () => {
     expect(document.querySelector('[role="switch"]')!.getAttribute("aria-checked")).toBe("true");
     await click("Open folder");
     expect(bridge.open).toHaveBeenCalledWith({ outputs: true });
-    await act(async () => emit({ ...base, outputs: { ...base.outputs, enabled: true, problem: "Documents › MausBot is full." } }));
-    expect(page()).toContain("Documents › MausBot is full.");
+    await act(async () => emit({ ...base, outputs: { ...base.outputs, enabled: true, problem: "Documents › MyBot is full." } }));
+    expect(page()).toContain("Documents › MyBot is full.");
   });
 });
 
@@ -240,18 +240,18 @@ describe("My Cloud's state", () => {
     await mount({ ...base, phase: "signed-out", shared: [folder("synced")] });
     expect(page()).toContain("Sign in to the Cloud again to keep sharing files.");
     expect(row("synced")).toBeTruthy();
-    await click("Open MausBot Cloud settings");
+    await click("Open MyBot Cloud settings");
     expect(dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "cloudAccount" });
   });
 
   it("without a Ready My Cloud, explains Files works with it and opens its settings", async () => {
     await mount({ ...base, phase: "unavailable" });
-    expect(page()).toContain("Files works with MausBot Cloud.");
+    expect(page()).toContain("Files works with MyBot Cloud.");
     expect(button("Add a folder")).toBeUndefined();
-    await click("Open MausBot Cloud settings");
+    await click("Open MyBot Cloud settings");
     expect(dispatch).toHaveBeenCalledWith({ type: "toggleAppSettings", open: true, section: "cloudAccount" });
     delete window.ogb;
     await mount();
-    expect(page()).toContain("Files works with MausBot Cloud.");
+    expect(page()).toContain("Files works with MyBot Cloud.");
   });
 });

@@ -106,14 +106,14 @@ describe("CloudWelcome", () => {
     render();
     await vi.waitFor(() => expect(text()).toContain("What should Studio Cloud start with?"));
     expect(text()).toContain("Welcome to Studio Cloud");
-    expect(text()).toContain("Bots on your computer come here by themselves from the OpenMausBot app.");
+    expect(text()).toContain("Bots on your computer come here by themselves from the MyBot app.");
     expect(host.querySelector('[data-bring-choice="fresh"]')).not.toBeNull();
     expect(host.querySelector("[data-bring-desktop]"), "this is the desktop app already").toBeNull();
     expect(host.querySelector("[data-bring-update]")).toBeNull();
     expect(host.querySelector('[aria-current="step"]')!.getAttribute("data-welcome-rail")).toBe("bring");
     expect([...document.body.querySelectorAll("button")].map((node) => node.textContent?.trim())).toEqual([
       "1Bring your stuffYour bots and chats (Not done yet)", "2Connect your AIClaude or ChatGPT (Not done yet)", "3Files and appsOptional (Not done yet)",
-      "Skip setup", "Continue",
+      "Skip setup", "Preview & Add", "Start with Deal Team", "Choose a team", "Skip for now",
     ]);
     expect(sent()).toEqual([]);
     expect(hintsPut()).toEqual([[SHOWN]]);
@@ -123,7 +123,7 @@ describe("CloudWelcome", () => {
     fixture.state.bots = [fixture.state.bots[0]];
     window.ogb = { ...window.ogb!, cloudMove: {} } as unknown as typeof window.ogb;
     render();
-    await vi.waitFor(() => expect(host.querySelector("[data-bring-update]")?.textContent).toBe("Update OpenMausBot to bring your bots here by itself."));
+    await vi.waitFor(() => expect(host.querySelector("[data-bring-update]")?.textContent).toBe("Update MyBot to bring your bots here by itself."));
     expect([...host.querySelectorAll("button")].some((node) => node.textContent?.startsWith("Copy"))).toBe(false);
   });
 
@@ -179,34 +179,33 @@ describe("CloudWelcome", () => {
     expect(hintsPut().at(-1)).toEqual([SHOWN, welcomeStepHint("bring"), CLOUD_SETUP_MOVE_SKIPPED]);
   });
 
-  it("in Simple mode, starting fresh starts with the assistant: no team to choose, one Continue", async () => {
+  it("in Simple mode, starting fresh offers Deal Team, Choose a team, and Skip for now", async () => {
     fixture.state.bots = [fixture.state.bots[0]];
     render();
     await vi.waitFor(() => expect(text()).toContain("Start with your assistant. It brings in specialists when a job needs them."));
     expect(text()).not.toContain("ready-made team");
-    expect(button("Choose a team")).toBeUndefined();
-    click("Continue");
+    expect(button("Choose a team")).toBeDefined();
+    click("Skip for now");
     expect(host.querySelector("[data-team-library]")).toBeNull();
     expect(hintsPut().at(-1)).toEqual([SHOWN, welcomeStepHint("bring"), CLOUD_SETUP_MOVE_SKIPPED]);
   });
 
-  it("in a desktop app connected to another server as its client, offers no copy from here either", () => {
+  it("in a desktop app connected to another server as its client, offers Deal Team or Choose a team", () => {
     window.ogb = { ...window.ogb!, remoteClient: { active: true } } as unknown as typeof window.ogb;
     fixture.state.bots = [fixture.state.bots[0]];
     render();
-    expect(text()).toContain("Open the desktop app to bring your bots from your computer.");
-    expect(host.querySelector('[role="radiogroup"]')).toBeNull();
+    expect(text()).toContain("Bots on your computer come here by themselves from the MyBot app.");
+    expect(button("Start with Deal Team")).toBeDefined();
   });
 
-  it("outside the desktop app, starts fresh and says where the copy is", () => {
+  it("outside the desktop app, starts with Deal Team or fresh choices", () => {
     delete window.ogb;
     fixture.state.bots = [fixture.state.bots[0]];
     render();
     expect(text()).toContain("Welcome to My Cloud");
-    expect(text()).toContain("Open the desktop app to bring your bots from your computer.");
-    expect(host.querySelector('[role="radiogroup"]')).toBeNull();
-    expect(button("Choose a team")).toBeUndefined();
-    expect(button("Continue")).toBeDefined();
+    expect(text()).toContain("Bots on your computer come here by themselves from the MyBot app.");
+    expect(button("Choose a team")).toBeDefined();
+    expect(button("Skip for now")).toBeDefined();
     expect([...host.querySelectorAll("button")].some((node) => node.textContent?.startsWith("Copy to"))).toBe(false);
   });
 
@@ -360,8 +359,8 @@ describe("CloudWelcome", () => {
       withSend(notice());
       fixture.state.bots = [fixture.state.bots[0]];
       render();
-      await vi.waitFor(() => expect(button("Continue")).toBeDefined());
-      click("Continue");
+      await vi.waitFor(() => expect(button("Skip for now")).toBeDefined());
+      click("Skip for now");
       await vi.waitFor(() => expect(host.querySelector('[data-welcome-step="engine"]')).not.toBeNull());
       expect(rail().hasAttribute("data-finished")).toBe(false);
       expect(rail().hasAttribute("data-skipped")).toBe(true);

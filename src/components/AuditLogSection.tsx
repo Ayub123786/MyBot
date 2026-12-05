@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Download, Loader2, RefreshCw, Search, ShieldCheck } from "lucide-react";
 import { api } from "@/state/store";
+import { Select } from "./Select";
 import { Card } from "./SettingsPrimitives";
 
 export interface AuditLogItem {
@@ -83,10 +84,11 @@ export function AuditLogSection() {
               />
             </div>
 
-            <select
+            <Select
+              size="sm"
+              aria-label="Filter actions"
               value={actionFilter}
               onChange={(e) => setActionFilter(e.target.value)}
-              className="h-8 rounded-md border border-hairline/40 bg-inset px-2.5 text-[12px] text-ink focus:border-accent focus:outline-none"
             >
               <option value="all">All Actions</option>
               <option value="tool_call">Tool Calls</option>
@@ -94,18 +96,19 @@ export function AuditLogSection() {
               <option value="model_prompt">Model Prompts</option>
               <option value="decision">Decisions</option>
               <option value="export">Exports</option>
-            </select>
+            </Select>
 
-            <select
+            <Select
+              size="sm"
+              aria-label="Filter statuses"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-8 rounded-md border border-hairline/40 bg-inset px-2.5 text-[12px] text-ink focus:border-accent focus:outline-none"
             >
               <option value="all">All Statuses</option>
               <option value="success">Success</option>
               <option value="blocked">Blocked</option>
               <option value="failed">Failed</option>
-            </select>
+            </Select>
 
             <button
               type="button"

@@ -70,8 +70,8 @@ it("asks to connect an AI when none works, and keeps the step once it is shown, 
 it("introduces the Chief as the person's assistant on the last step", async () => {
   f.state.instances = [claude(true)];
   await show({ initialBeat: "bot" });
-  expect(text()).toContain("Meet your assistant");
-  expect(text()).toContain("brings in specialists when a job needs them");
+  expect(text()).toContain("Deal Lead (Chief of Staff)");
+  expect(text()).toContain("orchestrates diligence workflows");
   await show({ initialBeat: "bot", bot: { ...chief, chiefOfStaff: false } });
-  expect(text()).toContain("Meet your first bot");
+  expect(text()).toContain("Configure Deal Lead");
 });

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DATA_DIR } from "./config.ts";
+import { queueSupabaseAuditSync } from "./supabase.ts";
 
 export type AuditAction =
   | "tool_call"
@@ -68,6 +69,7 @@ export function appendAuditLog(
 
   const line = JSON.stringify(entry) + "\n";
   appendFileSync(AUDIT_FILE, line, "utf8");
+  queueSupabaseAuditSync(entry as unknown as Record<string, unknown>);
   return entry;
 }
 
@@ -136,8 +138,10 @@ export function queryAuditLogs(filter?: AuditFilter): { entries: AuditLogEntry[]
 
 function toCsvCell(value: unknown): string {
   if (value === null || value === undefined) return '""';
-  const str = typeof value === "object" ? JSON.stringify(value) : String(value);
-  return `"${str.replace(/"/g, '""')}"`;
+  const raw = typeof value === "object" ? JSON.stringify(value) : String(value);
+  // Prefix leading formula characters so spreadsheet apps cannot evaluate untrusted targets/metadata.
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 /**
