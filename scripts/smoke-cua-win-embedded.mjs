@@ -155,6 +155,10 @@ try {
   } catch {
   }
   host.uniffiDestroy?.();
+  const msg = err instanceof Error ? err.stack || err.message : String(err);
+  if (process.env.GITHUB_ACTIONS === "true") {
+    console.error(`::error file=scripts/smoke-cua-win-embedded.mjs::smoke:cua-win FAILED: ${msg.replace(/\r?\n/g, " | ")}`);
+  }
   console.error("smoke:cua-win FAILED:", err);
   process.exit(1);
 }

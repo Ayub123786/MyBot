@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { importPackageDocument, type PackageImportDeps } from "./package-import.ts";
 import { getBuiltinDealTeamPackage } from "./team-library.ts";
 
@@ -20,14 +20,34 @@ export interface SeedDealTeamResult {
   groupsAdded: number;
 }
 
+function safeRealpath(target: string): string {
+  let current = resolve(target);
+  const suffix: string[] = [];
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) return resolve(target);
+    suffix.unshift(current.slice(parent.length).replace(/^[/\\]+/, ""));
+    current = parent;
+  }
+  try {
+    return suffix.length ? join(realpathSync(current), ...suffix) : realpathSync(current);
+  } catch {
+    return resolve(target);
+  }
+}
+
 function isIsolatedTestEnvironment(dataDir: string): boolean {
   if (process.env.VITEST || process.env.OMB_TEST_SEALED_PATH || process.env.OMB_TEST_INTERNAL_CAPABILITY_KEY) {
     return true;
   }
-  const tempRoot = resolve(tmpdir());
-  const resolvedDir = resolve(dataDir);
-  if (resolvedDir === tempRoot || resolvedDir.startsWith(`${tempRoot}${sep}`)) {
-    return true;
+  const tempRoots = Array.from(new Set([resolve(tmpdir()), safeRealpath(tmpdir())]));
+  const candidateDirs = Array.from(new Set([resolve(dataDir), safeRealpath(dataDir)]));
+  for (const tempRoot of tempRoots) {
+    for (const dir of candidateDirs) {
+      if (dir === tempRoot || dir.startsWith(`${tempRoot}${sep}`)) {
+        return true;
+      }
+    }
   }
   return Object.keys(process.env).some((key) => key.startsWith("FAKE_") || key.startsWith("OMB_TEST_"));
 }
