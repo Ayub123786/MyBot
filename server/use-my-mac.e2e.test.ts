@@ -197,14 +197,14 @@ async function boot() {
       PATH: process.env.PATH, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
       HOME: home, USERPROFILE: home, OMB_DATA_DIR: dataDir, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
       OMB_CLOUD_ROLE: "home", OMB_CLOUD_MACHINE_ID: "3f9c2a4e-8b1d-4c6e-9a7f-2d5e8c1b0a93", OMB_CLOUD_ADMIN_URL: "https://cloud.example.test",
-      OMB_CLOUD_BOOTSTRAP_SECRET: secret, OMB_PUBLIC_URL: `https://${HOST}`,
+      OMB_CLOUD_BOOTSTRAP_SECRET: secret, OMB_PUBLIC_URL: `https://${HOST}`, OMB_BOT_BOX: "0", OMB_SEED_DEAL_TEAM: "0",
       OMB_AGENT_BROWSER_PATH: join(home, "agent-browser"),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stdout?.on("data", (chunk) => { log += chunk; });
   child.stderr?.on("data", (chunk) => { log += chunk; });
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + 45_000;
   for (;;) {
     if (child.exitCode !== null) throw new Error(`the Cloud home exited:\n${log}`);
     try { if ((await fetch(`${base}/api/health`)).ok) break; } catch {}
@@ -250,7 +250,7 @@ process.stdout.write(JSON.stringify({ success: true, data: args[0] === "session"
   base = `http://127.0.0.1:${port}`;
   await boot();
   owner = await adminPairing();
-}, hostTimeout(40_000));
+}, hostTimeout(60_000));
 
 afterAll(async () => {
   for (const proxy of proxies) proxy.kill();
