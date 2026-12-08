@@ -10,7 +10,7 @@ import { VITEST_SHARDS, selectCiScope, selectPushScope, versionOnlyPackageJson, 
 
 const script = fileURLToPath(new URL("./ci-scope.mjs", import.meta.url));
 const ALL_MATRIX = JSON.stringify(vitestMatrix(["macos-latest", "ubuntu-latest", "windows-latest"]));
-const PR_MATRIX = JSON.stringify(vitestMatrix(["ubuntu-latest", "windows-latest"]));
+const LINUX_MATRIX = JSON.stringify(vitestMatrix(["ubuntu-latest"]));
 const temporaryDirectories: string[] = [];
 afterEach(() => {
   for (const directory of temporaryDirectories.splice(0)) rmSync(directory, { recursive: true, force: true });
@@ -86,7 +86,7 @@ describe("CI scope CLI", () => {
     const { output, stderr } = run(directory, "pull_request", {
       pull_request: { base: { sha: base }, head: { sha: git("rev-parse", "HEAD") } },
     });
-    expect(output).toBe(`runtime=false\nvitest_matrix=${PR_MATRIX}\n`);
+    expect(output).toBe(`runtime=false\nvitest_matrix=${LINUX_MATRIX}\n`);
     expect(stderr).toBe("");
   });
 
@@ -102,7 +102,7 @@ describe("CI scope CLI", () => {
     const { output, stderr } = run(directory, "pull_request", {
       pull_request: { base: { sha: base }, head: { sha: git("rev-parse", "HEAD") } },
     });
-    expect(output).toBe(`runtime=false\nvitest_matrix=${PR_MATRIX}\n`);
+    expect(output).toBe(`runtime=false\nvitest_matrix=${LINUX_MATRIX}\n`);
     expect(stderr).toBe("");
   });
 
@@ -115,7 +115,7 @@ describe("CI scope CLI", () => {
     const { output, stderr } = run(directory, "pull_request", {
       pull_request: { base: { sha: base }, head: { sha: git("rev-parse", "HEAD") } },
     });
-    expect(output).toBe(`runtime=true\nvitest_matrix=${PR_MATRIX}\n`);
+    expect(output).toBe(`runtime=true\nvitest_matrix=${LINUX_MATRIX}\n`);
     expect(stderr).toBe("");
   });
 
@@ -127,7 +127,7 @@ describe("CI scope CLI", () => {
     const { output } = run(directory, "pull_request", {
       pull_request: { base: { sha: base }, head: { sha: git("rev-parse", "HEAD") } },
     });
-    expect(output).toBe(`runtime=true\nvitest_matrix=${PR_MATRIX}\n`);
+    expect(output).toBe(`runtime=true\nvitest_matrix=${LINUX_MATRIX}\n`);
   });
 
   it.each(["missing", "invalid", "unavailable", "empty"])("falls back loudly for a %s diff", (kind) => {
@@ -241,7 +241,7 @@ describe("CI scope CLI on a push to main", () => {
     const api = await fakeRunsApi({ [before]: [{ event: "pull_request", status: "completed", conclusion: "failure" }, ...green] });
     try {
       const { output, stderr } = await runPush(directory, { before, after }, { GITHUB_API_URL: api.url, GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r" });
-      expect(output).toBe(`runtime=false\nvitest_matrix=${ALL_MATRIX}\n`);
+      expect(output).toBe(`runtime=false\nvitest_matrix=${LINUX_MATRIX}\n`);
       expect(stderr).toBe("");
       expect(api.requests).toEqual([`GET /repos/o/r/actions/workflows/ci.yml/runs?head_sha=${before}&per_page=100 Bearer t`]);
     } finally {
@@ -259,7 +259,7 @@ describe("CI scope CLI on a push to main", () => {
     const api = await fakeRunsApi({ [before]: runs });
     try {
       const { output, stderr } = await runPush(directory, { before, after }, { GITHUB_API_URL: api.url, GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r" });
-      expect(output).toBe(`runtime=true\nvitest_matrix=${ALL_MATRIX}\n`);
+      expect(output).toBe(`runtime=true\nvitest_matrix=${LINUX_MATRIX}\n`);
       expect(stderr).toContain("has no green CI run of its own");
     } finally {
       await api.close();
@@ -269,7 +269,7 @@ describe("CI scope CLI on a push to main", () => {
   it("runs everything when the previous commit's CI cannot be read", async () => {
     const { directory, before, after } = pushFixture(bump);
     const { output, stderr } = await runPush(directory, { before, after }, { GH_TOKEN: undefined, GITHUB_REPOSITORY: undefined });
-    expect(output).toBe(`runtime=true\nvitest_matrix=${ALL_MATRIX}\n`);
+    expect(output).toBe(`runtime=true\nvitest_matrix=${LINUX_MATRIX}\n`);
     expect(stderr).toContain("using all checks");
   });
 
@@ -282,7 +282,7 @@ describe("CI scope CLI on a push to main", () => {
     const api = await fakeRunsApi({ [before]: green });
     try {
       const { output, stderr } = await runPush(directory, { before, after }, { GITHUB_API_URL: api.url, GH_TOKEN: "t", GITHUB_REPOSITORY: "o/r" });
-      expect(output).toBe(`runtime=true\nvitest_matrix=${ALL_MATRIX}\n`);
+      expect(output).toBe(`runtime=true\nvitest_matrix=${LINUX_MATRIX}\n`);
       expect(stderr).toBe("");
       expect(api.requests).toEqual([]);
     } finally {
@@ -297,7 +297,7 @@ describe("CI scope CLI on a push to main", () => {
   ])("falls back loudly for %s", async (_, payload) => {
     const { directory } = fixture();
     const { output, stderr } = await runPush(directory, payload, {});
-    expect(output).toBe(`runtime=true\nvitest_matrix=${ALL_MATRIX}\n`);
+    expect(output).toBe(`runtime=true\nvitest_matrix=${LINUX_MATRIX}\n`);
     expect(stderr).toContain("using all checks");
   });
 });

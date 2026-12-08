@@ -47,12 +47,13 @@ export function selectPushScope(files, show) {
   return scope;
 }
 
-// macOS runners are the scarce ones (five at a time for the whole account),
-// and only a couple of test blocks are macOS-only, so a PR runs the suite on
-// Linux and Windows. Main pushes, merge groups and manual runs add macOS, and
-// every PR still runs the macOS smokes.
+// macOS and Windows Vitest runners are much slower or queue behind account
+// concurrency limits, while Ubuntu runs the full JS/TS/E2E suite in ~11-13m
+// across 8 shards (and macOS/Windows packaged smokes still run on every push).
+// PRs and main pushes therefore run Vitest on Linux only; manual runs and
+// merge groups still run all three OSes.
 const ALL_OS = ["macos-latest", "ubuntu-latest", "windows-latest"];
-const PR_OS = ["ubuntu-latest", "windows-latest"];
+const LINUX_OS = ["ubuntu-latest"];
 export const VITEST_SHARDS = { "macos-latest": 5, "ubuntu-latest": 8, "windows-latest": 8 };
 const SHA = /^[a-f\d]{40}(?:[a-f\d]{24})?$/i;
 
@@ -102,11 +103,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         throw new Error("Missing or invalid pull request commit SHAs");
       }
       scope = selectCiScope(changedFiles(`${base}...${head}`));
-      vitestOs = PR_OS;
+      vitestOs = LINUX_OS;
     } catch (error) {
       console.warn(`CI scope: using all checks because the pull request diff is unavailable: ${error.message}`);
     }
   } else if (process.env.GITHUB_EVENT_NAME === "push") {
+    vitestOs = LINUX_OS;
     // A push to main is scoped by its own commits; the release gate never
     // counts a run that skipped the runtime jobs as tested.
     try {
