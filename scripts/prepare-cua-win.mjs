@@ -105,10 +105,10 @@ async function officialBinary() {
   }
   const archive = join(cache, release.file);
   await writeFile(archive, bytes);
-  await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-    "Expand-Archive -LiteralPath $env:OMB_CUA_ARCHIVE -DestinationPath $env:OMB_CUA_EXTRACT"], {
-    env: { ...process.env, OMB_CUA_ARCHIVE: archive, OMB_CUA_EXTRACT: cache },
-    timeout: 60_000,
+  // Windows' own bsdtar reads zip archives reliably; PowerShell's Expand-Archive exits 0 on windows-2025 while extracting nothing.
+  const tar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+  await run(tar, ["-xf", archive, "-C", cache], {
+    timeout: 120_000,
     windowsHide: true,
   });
   const check = await binaryVersionDetail(cachedBinary, { retries: 4 });

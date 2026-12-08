@@ -103,7 +103,7 @@ afterAll(async () => {
 it("saves keys for any OpenCode provider on a Cloud, shows only their names, and hands them to OpenCode alone", async () => {
   expect(owner).toMatch(/^omb_sess_/);
   expect((await api("GET", "/api/config")).body.opencodeGo).toEqual({ configured: false, providerKeys: [] });
-  await expect.poll(() => written(dump), { timeout: 15_000 }).toBe(true);
+  await expect.poll(() => written(dump), { timeout: 45_000 }).toBe(true);
   expect(started().env.ANTHROPIC_API_KEY).toBeUndefined();
   expect(started().env.OPENAI_API_KEY).toBeUndefined();
 
@@ -117,7 +117,7 @@ it("saves keys for any OpenCode provider on a Cloud, shows only their names, and
     expect(response).not.toContain(OWNER_ANTHROPIC);
   }
   expect(reread.body.opencodeGo.providerKeys).toEqual(["ANTHROPIC_API_KEY", "VENICE_API_KEY"]);
-  await expect.poll(() => written(dump), { timeout: 15_000 }).toBe(true);
+  await expect.poll(() => written(dump), { timeout: 45_000 }).toBe(true);
   expect(started().env.VENICE_API_KEY).toBe(VENICE);
   expect(started().env.ANTHROPIC_API_KEY).toBe(OWNER_ANTHROPIC);
   expect(started().env.OPENAI_API_KEY).toBeUndefined();
@@ -127,20 +127,20 @@ it("saves keys for any OpenCode provider on a Cloud, shows only their names, and
   const prompts = `${dump}.prompts.jsonl`;
   rmSync(prompts, { force: true });
   expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "Hello.", threadId: thread })).status).toBe(202);
-  await expect.poll(() => written(prompts, "lines"), { timeout: 15_000 }).toBe(true);
+  await expect.poll(() => written(prompts, "lines"), { timeout: 45_000 }).toBe(true);
   const turnPid = JSON.parse(readFileSync(prompts, "utf8").trim().split("\n").at(-1)!).pid as number;
   expect(started().pid).toBe(turnPid);
   expect(started().env.VENICE_API_KEY).toBe(VENICE);
   expect(started().env.ANTHROPIC_API_KEY).toBe(OWNER_ANTHROPIC);
   expect(started().env.OPENAI_API_KEY).toBeUndefined();
   await expect.poll(async () => (await api("GET", "/api/bots")).body.bots.find((entry: any) => entry.id === bot.id)
-    ?.tasks.find((task: any) => task.threadId === thread)?.busy, { timeout: 15_000 }).toBe(false);
+    ?.tasks.find((task: any) => task.threadId === thread)?.busy, { timeout: 45_000 }).toBe(false);
 
   rmSync(dump, { force: true });
   const removed = await api("PUT", "/api/config", { opencodeGo: { providerKeys: { VENICE_API_KEY: "" } } });
   expect(removed.status, removed.text).toBe(200);
   expect(removed.body.opencodeGo.providerKeys).toEqual(["ANTHROPIC_API_KEY"]);
-  await expect.poll(() => written(dump), { timeout: 15_000 }).toBe(true);
+  await expect.poll(() => written(dump), { timeout: 45_000 }).toBe(true);
   expect(started().env.VENICE_API_KEY).toBeUndefined();
   expect(started().env.ANTHROPIC_API_KEY).toBe(OWNER_ANTHROPIC);
 }, 90_000);

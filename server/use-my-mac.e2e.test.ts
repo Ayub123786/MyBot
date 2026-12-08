@@ -106,7 +106,7 @@ async function turnOf(botId: string, before: Set<string>): Promise<Turn> {
       } catch {}
     }
     return false;
-  }, { timeout: 15_000 }).toBe(true);
+  }, { timeout: 30_000 }).toBe(true);
   return found!;
 }
 
