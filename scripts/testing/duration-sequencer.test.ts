@@ -1,4 +1,4 @@
-// CI runs the suite as four shards per platform, one file at a time, so the
+// CI runs the suite as 8 shards on Ubuntu/Windows and 5 on macOS, one file at a time, so the
 // slowest shard sets how long every PR waits. These pin that the configured
 // sequencer splits by recorded seconds, still runs every file exactly once,
 // and that its weights stay keyed to files that exist.
@@ -46,8 +46,8 @@ describe("vitest shard balance", () => {
     expect(Math.max(...loads) / mean, `recorded seconds per shard: ${loads.join(", ")}`).toBeLessThan(1.05);
   });
 
-  it("runs every test file in exactly one shard for one to six shards", async () => {
-    for (let count = 1; count <= 6; count++) {
+  it("runs every test file in exactly one shard for one to eight shards", async () => {
+    for (let count = 1; count <= 8; count++) {
       const shards = await split(DurationSequencer, FILES, count);
       expect(shards.flat().sort(), `${count} shards`).toEqual(FILES);
     }
@@ -55,7 +55,7 @@ describe("vitest shard balance", () => {
 
   it("never puts two of the slowest files in one shard while a shard is free", async () => {
     const slowest = Object.entries(WEIGHTS).sort(([, a], [, b]) => b - a).map(([file]) => file);
-    for (let count = 2; count <= 6; count++) {
+    for (let count = 2; count <= 8; count++) {
       const shards = await split(DurationSequencer, FILES, count);
       const owners = slowest.slice(0, count).map((file) => shards.findIndex((shard) => shard.includes(file)));
       expect(new Set(owners).size, `${count} shards: ${slowest.slice(0, count).join(", ")}`).toBe(count);

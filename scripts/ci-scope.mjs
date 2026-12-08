@@ -53,7 +53,16 @@ export function selectPushScope(files, show) {
 // every PR still runs the macOS smokes.
 const ALL_OS = ["macos-latest", "ubuntu-latest", "windows-latest"];
 const PR_OS = ["ubuntu-latest", "windows-latest"];
+export const VITEST_SHARDS = { "macos-latest": 5, "ubuntu-latest": 8, "windows-latest": 8 };
 const SHA = /^[a-f\d]{40}(?:[a-f\d]{24})?$/i;
+
+export function vitestMatrix(oses) {
+  return {
+    include: oses.flatMap((os) => Array.from({ length: VITEST_SHARDS[os] }, (_, i) => ({
+      os, shard: i + 1, shards: VITEST_SHARDS[os],
+    }))),
+  };
+}
 
 const git = (args) => execFileSync("git", args, { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "pipe"] });
 
@@ -118,6 +127,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   appendFileSync(
     process.env.GITHUB_OUTPUT,
-    `runtime=${scope.runtime}\nvitest_os=${JSON.stringify(vitestOs)}\n`,
+    `runtime=${scope.runtime}\nvitest_matrix=${JSON.stringify(vitestMatrix(vitestOs))}\n`,
   );
 }

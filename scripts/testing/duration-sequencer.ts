@@ -4,7 +4,7 @@ import { BaseSequencer, type TestSpecification } from "vitest/node";
 
 // Vitest's --shard cuts equal-count slices; this balances them by recorded
 // seconds instead (slowest first, each to the shard with the least time so
-// far), and `--shard=n/4` locally picks the same files as CI shard n.
+// far), and `--shard=n/8` locally picks the same files as CI shard n.
 // update-shard-weights.mjs refreshes the seconds from CI.
 export const SHARD_WEIGHTS_FILE = "scripts/testing/vitest-shard-weights.json";
 

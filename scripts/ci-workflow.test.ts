@@ -68,10 +68,12 @@ describe("CI concurrency", () => {
     expect(workflow.jobs.gate.name).toBe("CI");
     expect(workflow.jobs.gate.strategy).toBeUndefined();
     expect(workflow.permissions).toEqual({ contents: "read" });
-    expect(workflow.jobs.vitest.strategy.matrix).toEqual({
-      os: "${{ fromJSON(needs.static.outputs.vitest_os) }}", shard: [1, 2, 3, 4],
-    });
+    expect(workflow.jobs.vitest.strategy.matrix).toBe("${{ fromJSON(needs.static.outputs.vitest_matrix) }}");
     expect(workflow.jobs.vitest["timeout-minutes"]).toBe("${{ matrix.os == 'ubuntu-latest' && 30 || 45 }}");
+    const runStep = workflow.jobs.vitest.steps.find((step: { name?: string }) => step.name === "Run tests");
+    expect(runStep.run).toBe("pnpm exec vitest run --shard=${{ matrix.shard }}/${{ matrix.shards }} --reporter=default --reporter=github-actions");
+    const nodeStep = workflow.jobs.vitest.steps.find((step: { name?: string }) => step.name === "Broker and Electron unit tests");
+    expect(nodeStep["timeout-minutes"]).toBe(5);
   });
 
   it("keeps each PR to one macOS job", () => {
@@ -178,7 +180,7 @@ describe("CI concurrency", () => {
     expect(workflow.jobs.static.steps.find((step: { id?: string }) => step.id === "scope").run).toBe("node scripts/ci-scope.mjs");
     expect(workflow.jobs.static.outputs).toEqual({
       runtime: "${{ steps.scope.outputs.runtime }}",
-      vitest_os: "${{ steps.scope.outputs.vitest_os }}",
+      vitest_matrix: "${{ steps.scope.outputs.vitest_matrix }}",
     });
     expect(workflow.jobs.static.steps.some((step: { run?: string }) =>
       step.run === "pnpm exec vitest run scripts/ci-scope.test.ts scripts/ci-workflow.test.ts scripts/testing/verification-docs.test.ts",
