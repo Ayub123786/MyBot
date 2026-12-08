@@ -1,10 +1,17 @@
 // Windows CUA smoke: the staged win32 SDK bundle loads through the packaged
 // app's env-var redirect, and one embedded driver host starts and stops. Run it
 // after `pnpm build:cua:win`.
+import process from "node:process";
+const emitCiError = (msg) => {
+  if (process.env.GITHUB_ACTIONS === "true") {
+    console.error(`::error file=scripts/smoke-cua-win-embedded.mjs::${String(msg).replace(/\r?\n/g, " | ")}`);
+  }
+};
+process.on("uncaughtException", (err) => { emitCiError(err instanceof Error ? err.stack || err.message : err); console.error(err); process.exit(1); });
+process.on("unhandledRejection", (err) => { emitCiError(err instanceof Error ? err.stack || err.message : err); console.error(err); process.exit(1); });
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { execFile, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -24,7 +31,9 @@ const dll = join(stage, "cua-sdk", "native", "cua_driver_sdk.dll");
 
 for (const [label, file] of [["cua-driver.exe", binary], ["background daemon", background], ["cua-sdk bundle", bundle], ["sdk dll", dll]]) {
   if (!existsSync(file)) {
-    console.error(`staged ${label} is missing at ${file} — run pnpm build:cua:win first`);
+    const msg = `staged ${label} is missing at ${file} — run pnpm build:cua:win first`;
+    emitCiError(msg);
+    console.error(msg);
     process.exit(1);
   }
 }
@@ -38,7 +47,9 @@ if (!createBackgroundExecutable(readFileSync(binary)).equals(readFileSync(backgr
 // packaged app would fall back to node_modules paths that do not exist.
 const bundledSource = readFileSync(bundle, "utf8");
 if (!bundledSource.includes("OPENMAUSBOT_CUA_SDK_LIBRARY")) {
-  console.error("staged cua-sdk.mjs lacks the OPENMAUSBOT_CUA_SDK_LIBRARY resolver patch — re-run pnpm build:cua:win");
+  const msg = "staged cua-sdk.mjs lacks the OPENMAUSBOT_CUA_SDK_LIBRARY resolver patch — re-run pnpm build:cua:win";
+  emitCiError(msg);
+  console.error(msg);
   process.exit(1);
 }
 
@@ -46,6 +57,7 @@ process.env.OPENMAUSBOT_CUA_SDK_LIBRARY = dll;
 process.env.CUA_DRIVER_RS_TELEMETRY_ENABLED = "0";
 process.env.CUA_DRIVER_RS_UPDATE_CHECK = "0";
 const watchdog = setTimeout(() => {
+  emitCiError("smoke:cua-win timed out");
   console.error("smoke:cua-win timed out");
   process.exit(1); // Closing the host also closes the daemon's parent-liveness pipe.
 }, 90_000);
@@ -73,6 +85,7 @@ if ($failure -ne 6) { throw "Console probe failed with unexpected Windows error 
 
 const sdk = await import(pathToFileURL(bundle).href);
 if (typeof sdk.EmbeddedCuaDriverHost !== "function") {
+  emitCiError("staged bundle does not export EmbeddedCuaDriverHost");
   console.error("staged bundle does not export EmbeddedCuaDriverHost");
   process.exit(1);
 }

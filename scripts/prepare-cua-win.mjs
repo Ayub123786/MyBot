@@ -1,4 +1,13 @@
 // Stage the Windows CUA executable and native SDK outside ASAR.
+import process from "node:process";
+const reportCiFailure = (prefix, err) => {
+  const msg = err instanceof Error ? err.stack || err.message : String(err);
+  if (process.env.GITHUB_ACTIONS === "true") {
+    console.error(`::error file=scripts/prepare-cua-win.mjs::${prefix}: ${msg.replace(/\r?\n/g, " | ")}`);
+  }
+};
+process.on("uncaughtException", (err) => { reportCiFailure("prepare-cua-win uncaughtException", err); console.error(err); process.exit(1); });
+process.on("unhandledRejection", (err) => { reportCiFailure("prepare-cua-win unhandledRejection", err); console.error(err); process.exit(1); });
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";

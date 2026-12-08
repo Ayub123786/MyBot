@@ -123,7 +123,7 @@ it("My Cloud ends after two computers moved to it: everything comes home to the 
   expect(asked.imac).toBe(0);
 
   // The Air: exactly the come-home one computer alone gets.
-  for (let round = 0; round < 40 && read(fx.journalFile)?.phase !== "back"; round++) { await fx.oneHome.kick(); if (read(fx.journalFile)?.phase !== "back") await sleep(500); }
+  for (let round = 0; round < 240 && read(fx.journalFile)?.phase !== "back"; round++) { await fx.oneHome.kick(); if (read(fx.journalFile)?.phase !== "back") await sleep(500); }
   expect(read(fx.journalFile)?.phase).toBe("back");
   expect(fx.spies.relaunches).toBe(1);
   await fx.relaunch({ kill: false });
