@@ -9,7 +9,7 @@ const reportCiFailure = (prefix, err) => {
 process.on("uncaughtException", (err) => { reportCiFailure("prepare-cua-win uncaughtException", err); console.error(err); process.exit(1); });
 process.on("unhandledRejection", (err) => { reportCiFailure("prepare-cua-win unhandledRejection", err); console.error(err); process.exit(1); });
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -41,18 +41,47 @@ if (expectedVersion !== release.version) {
   );
 }
 
-async function binaryVersion(candidate) {
-  if (!candidate || !existsSync(candidate)) return null;
-  try {
-    const { stdout } = await run(candidate, ["--version"], {
-      timeout: 20_000,
-      windowsHide: true,
-      env: { ...process.env, CUA_DRIVER_RS_UPDATE_CHECK: "0", CUA_DRIVER_RS_TELEMETRY_ENABLED: "0" },
-    });
-    return stdout.match(/cua-driver\s+([\d.]+)/)?.[1] ?? null;
-  } catch {
-    return null;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function binaryVersionDetail(candidate, { retries = 0 } = {}) {
+  if (!candidate || !existsSync(candidate)) {
+    let dirEntries = [];
+    try {
+      if (candidate) dirEntries = await readdir(dirname(candidate));
+    } catch {}
+    return { version: null, reason: `missing binary at ${candidate}; dir=${JSON.stringify(dirEntries)}` };
   }
+  let lastReason = "unknown";
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const { stdout, stderr } = await run(candidate, ["--version"], {
+        timeout: 20_000,
+        windowsHide: true,
+        env: { ...process.env, CUA_DRIVER_RS_UPDATE_CHECK: "0", CUA_DRIVER_RS_TELEMETRY_ENABLED: "0" },
+      });
+      const combined = `${stdout ?? ""}\n${stderr ?? ""}`;
+      const version = combined.match(/cua-driver\s+([\d.]+)/)?.[1] ?? null;
+      if (version) return { version, reason: null };
+      lastReason = `unexpected --version output stdout=${JSON.stringify(stdout)} stderr=${JSON.stringify(stderr)}`;
+    } catch (err) {
+      const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
+      const signal = err && typeof err === "object" && "signal" in err ? String(err.signal) : "";
+      const stdout = err && typeof err === "object" && "stdout" in err ? String(err.stdout) : "";
+      const stderr = err && typeof err === "object" && "stderr" in err ? String(err.stderr) : "";
+      const msg = err instanceof Error ? err.message : String(err);
+      lastReason = `code=${code} signal=${signal} stdout=${JSON.stringify(stdout)} stderr=${JSON.stringify(stderr)} err=${msg}`;
+      if (attempt < retries && (code === "EBUSY" || code === "EACCES" || code === "EPERM" || code === "UNKNOWN")) {
+        await sleep(1500 * (attempt + 1));
+        continue;
+      }
+      break;
+    }
+  }
+  return { version: null, reason: lastReason };
+}
+
+async function binaryVersion(candidate) {
+  return (await binaryVersionDetail(candidate)).version;
 }
 
 async function officialBinary() {
@@ -82,8 +111,11 @@ async function officialBinary() {
     timeout: 60_000,
     windowsHide: true,
   });
-  if ((await binaryVersion(cachedBinary)) !== expectedVersion) {
-    throw new Error(`downloaded CUA Driver does not report version ${expectedVersion}`);
+  const check = await binaryVersionDetail(cachedBinary, { retries: 4 });
+  if (check.version !== expectedVersion) {
+    throw new Error(
+      `downloaded CUA Driver does not report version ${expectedVersion} (got ${check.version ?? "none"}; ${check.reason})`,
+    );
   }
   return cachedBinary;
 }
