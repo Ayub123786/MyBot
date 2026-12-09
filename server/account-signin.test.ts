@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { describe, expect, it, vi } from "vitest";
 
 import { allowedScopes, createEmailSignIn, parseAllowList, signInEnabled } from "./account-signin.ts";
 import { startControlPlaneStub } from "./testing/control-plane-stub.ts";
@@ -61,5 +62,47 @@ describe("the exchange with the control plane", () => {
     expect(off.enabled()).toBe(false);
     const down = createEmailSignIn({ allow: { admins: ["a@b.test"], members: [] }, env: { ...process.env, OMB_CONTROL_PLANE_URL: "http://127.0.0.1:9" } });
     expect(await down.start("a@b.test")).toMatchObject({ ok: false, status: 502 });
+  });
+
+  it("falls back to Supabase Auth Email OTP when OMB_CONTROL_PLANE_URL is unset", async () => {
+    const signInWithOtp = vi.fn(async () => ({ data: { user: null, session: null }, error: null }));
+    const verifyOtp = vi.fn(async ({ token }: { token: string }) =>
+      token === "123456"
+        ? { data: { user: { id: "sb-user-1", email: "bhavyyaa106@gmail.com" }, session: null }, error: null }
+        : { data: { user: null, session: null }, error: { message: "Token has expired or is invalid", status: 401 } },
+    );
+    const supabaseClient = { auth: { signInWithOtp, verifyOtp } } as unknown as SupabaseClient;
+    const signIn = createEmailSignIn({
+      allow: { admins: ["bhavyyaa106@gmail.com"], members: [] },
+      env: { SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role" },
+      supabaseClient,
+    });
+
+    expect(await signIn.start("stranger@example.test")).toMatchObject({ ok: false, status: 403 });
+    expect(signInWithOtp).not.toHaveBeenCalled();
+
+    expect(await signIn.start("Bhavyyaa106@gmail.com")).toEqual({ ok: true });
+    expect(signInWithOtp).toHaveBeenCalledWith({ email: "bhavyyaa106@gmail.com", options: { shouldCreateUser: true } });
+
+    expect(await signIn.verify("bhavyyaa106@gmail.com", "12")).toMatchObject({ ok: false, status: 400 });
+    expect(await signIn.verify("bhavyyaa106@gmail.com", "999999")).toMatchObject({ ok: false, status: 401 });
+    expect(await signIn.verify("bhavyyaa106@gmail.com", "123 456")).toEqual({
+      ok: true,
+      email: "bhavyyaa106@gmail.com",
+      userId: "sb-user-1",
+      scopes: ["admin", "client"],
+    });
+  });
+
+  it("reports clear errors when neither Supabase nor an https control plane is configured", async () => {
+    const unconfigured = createEmailSignIn({ allow: { admins: ["a@b.test"], members: [] }, env: {} });
+    const res = await unconfigured.start("a@b.test");
+    expect(res).toMatchObject({ ok: false, status: 502 });
+    expect(res.ok ? "" : res.error).toContain("SUPABASE_URL");
+
+    const invalid = createEmailSignIn({ allow: { admins: ["a@b.test"], members: [] }, env: { OMB_CONTROL_PLANE_URL: "http://not-https" } });
+    const badRes = await invalid.start("a@b.test");
+    expect(badRes).toMatchObject({ ok: false, status: 502 });
+    expect(badRes.ok ? "" : badRes.error).toContain("OMB_CONTROL_PLANE_URL is set but is not an https address");
   });
 });

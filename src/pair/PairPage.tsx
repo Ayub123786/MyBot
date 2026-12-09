@@ -26,7 +26,7 @@ export function pairsAutomatically(initialCode: string | null, desktop = typeof 
 }
 
 export function pairIntro({ mode, sent, email, cloudHome }: { mode: "email" | "code" | null; sent: boolean; email: string; cloudHome: boolean }): string {
-  if (mode === "email") return sent ? `We emailed an 8-digit code to ${email}. It works once and expires in ten minutes.` : "Enter your email and we will send you a one-time code.";
+  if (mode === "email") return sent ? `We emailed a one-time code to ${email}. It works once and expires in ten minutes.` : "Enter your email and we will send you a one-time code.";
   if (cloudHome) return `To open the Cloud, choose Open the Cloud in the ${APP_NAME} app on your computer (Settings → ${APP_NAME} Cloud), or Use in your browser on your Plan page. Have a pairing code? Enter it below.`;
   return "Enter the pairing code shown on the server. Codes work once and expire after five minutes.";
 }
@@ -161,7 +161,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
                   id="signin-code"
                   value={otp}
                   onChange={(e) => setOtp(e.target.value)}
-                  placeholder="12345678"
+                  placeholder="123456"
                   autoComplete="one-time-code"
                   inputMode="numeric"
                   spellCheck={false}
@@ -174,7 +174,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
               </>
             ) : null}
             {error ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
-            <button type="submit" disabled={busy || !email.includes("@") || (sent && otp.replace(/\D/g, "").length < 8)} className={button}>
+            <button type="submit" disabled={busy || !email.includes("@") || (sent && otp.replace(/\D/g, "").length < 6)} className={button}>
               {busy ? (sent ? "Signing in…" : "Sending…") : sent ? "Sign in" : "Send code"}
             </button>
             {sent ? (
