@@ -3,12 +3,8 @@ services:
     name: mybot
     runtime: docker
     dockerfilePath: ./Dockerfile.render
-    plan: starter
+    plan: free
     healthCheckPath: /api/health
-    disk:
-      name: mybot-data
-      mountPath: /data
-      sizeGB: 10
     envVars:
       - key: OMB_DATA_DIR
         value: /data/.openmausbot
