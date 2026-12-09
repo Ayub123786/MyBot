@@ -89,5 +89,27 @@ describe("DealsView normalizeDeal", () => {
     expect(fallback.documents).toEqual([]);
     expect(fallback.findings).toEqual([]);
   });
+
+  it("preserves user-entered valuation and omits demo metrics on new custom deals", () => {
+    const normalized = normalizeDeal({
+      id: "acme-robotics",
+      name: "Acme Robotics",
+      company: "Acme Robotics",
+      stage: "Seed",
+      sector: "Robotics",
+      targetCheck: "$2.5M",
+      valuation: "$12.0M Pre-Money",
+      status: "active",
+      thesisAlignment: "Industrial warehouse automation.",
+      documents: [],
+      botFindings: [],
+      memo: "",
+    });
+    expect(normalized.targetCompany).toBe("Acme Robotics");
+    expect(normalized.valuationUsd).toBe(12_000_000);
+    expect(normalized.targetCheckSizeUsd).toBe(2_500_000);
+    expect(normalized.thesisSummary).toBe("Industrial warehouse automation.");
+    expect(normalized.quickMetrics).toBeUndefined();
+  });
 });
 

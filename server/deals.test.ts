@@ -4,11 +4,13 @@ import { join } from "node:path";
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
 
 import { extractDocumentContent, extractTextAndTables } from "./deal-document-extractor.ts";
+import { createDealRoutes } from "./routes/deals.ts";
 import {
   assertDealIsolation,
   assertDealModelAllowed,
   buildDocxArchive,
   createDealStore,
+  deleteDeal,
   DealModelNotAllowedError,
   dispatchDealTurn,
   exportMemoPdf,
@@ -409,6 +411,48 @@ describe("Phase 4: Deals, Data Room Isolation, and Diligence Integrations", () =
 
       const missing = getDealForThread("unrelated-thread-12345");
       expect(missing).toBeNull();
+    });
+
+    it("accepts DealsView modal payload (targetCompany, valuationUsd, targetCheckSizeUsd, thesisSummary) in POST /api/deals", async () => {
+      const handler = createDealRoutes();
+      let statusCode = 0;
+      let bodyText = "";
+      const res = {
+        writeHead(code: number) { statusCode = code; return this; },
+        end(chunk?: string) { bodyText = chunk ?? ""; },
+      } as unknown as import("node:http").ServerResponse;
+
+      await handler({
+        req: {} as import("node:http").IncomingMessage,
+        res,
+        path: "/api/deals",
+        method: "POST",
+        url: new URL("http://127.0.0.1/api/deals"),
+        json: (r: import("node:http").ServerResponse, s: number, data: unknown) => {
+          r.writeHead(s, { "content-type": "application/json" });
+          r.end(JSON.stringify(data));
+        },
+        readBody: async () => ({
+          targetCompany: "NovaBio Labs",
+          stage: "Seed",
+          sector: "Biotech AI",
+          valuationUsd: 18_000_000,
+          targetCheckSizeUsd: 3_000_000,
+          thesisSummary: "Foundation model for protein design.",
+          allowedModels: ["gpt-4o"],
+        }),
+      } as unknown as Parameters<typeof handler>[0]);
+
+      expect(statusCode).toBe(201);
+      const parsed = JSON.parse(bodyText) as { deal: { id: string; company: string; valuation: string; targetCheck: string; thesisAlignment: string } };
+      try {
+        expect(parsed.deal.company).toBe("NovaBio Labs");
+        expect(parsed.deal.valuation).toBe("$18.0M Pre-Money");
+        expect(parsed.deal.targetCheck).toBe("$3.0M");
+        expect(parsed.deal.thesisAlignment).toBe("Foundation model for protein design.");
+      } finally {
+        deleteDeal(parsed.deal.id);
+      }
     });
   });
 });

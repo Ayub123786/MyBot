@@ -24,6 +24,12 @@ export interface DealRouteDeps {
   broadcast?: (payload: Record<string, unknown>) => void;
 }
 
+const formatUsdMillions = (usd: unknown, suffix = ""): string | undefined => {
+  if (typeof usd !== "number" || !Number.isFinite(usd) || usd <= 0) return undefined;
+  const formatted = usd >= 1e6 ? `$${(usd / 1e6).toFixed(1)}M` : usd >= 1e3 ? `$${(usd / 1e3).toFixed(0)}K` : `$${usd}`;
+  return `${formatted}${suffix}`;
+};
+
 export function createDealRoutes(deps: DealRouteDeps = {}): RouteHandler {
   return async ({ req, res, path, method, json, readBody, url }) => {
     // 1. List all deals
@@ -36,26 +42,41 @@ export function createDealRoutes(deps: DealRouteDeps = {}): RouteHandler {
       }
     }
 
-    // 2. Create a new deal
+    // 2. Create a new deal (accepts both canonical server fields and DealsView modal fields)
     if (method === "POST" && path === "/api/deals") {
       const body = await readBody(req);
       const schema = z.object({
-        name: z.string().trim().min(1),
-        company: z.string().trim().min(1),
+        name: z.string().trim().optional(),
+        company: z.string().trim().optional(),
+        targetCompany: z.string().trim().optional(),
         stage: z.string().optional(),
         sector: z.string().optional(),
         targetCheck: z.string().optional(),
+        targetCheckSizeUsd: z.number().nonnegative().optional(),
         valuation: z.string().optional(),
+        valuationUsd: z.number().nonnegative().optional(),
         thesisAlignment: z.string().optional(),
+        thesisSummary: z.string().optional(),
         allowedModels: z.array(z.string()).optional(),
       });
       const parsed = schema.safeParse(body);
-      if (!parsed.success) {
-        return json(res, 400, { error: "Company name and deal name are required." });
+      const company = parsed.success ? (parsed.data.company || parsed.data.targetCompany || "").trim() : "";
+      const name = parsed.success ? (parsed.data.name || company).trim() : "";
+      if (!parsed.success || !company || !name) {
+        return json(res, 400, { error: "Company name is required." });
       }
 
       try {
-        const deal = createDeal(parsed.data);
+        const deal = createDeal({
+          name,
+          company,
+          stage: parsed.data.stage,
+          sector: parsed.data.sector,
+          targetCheck: parsed.data.targetCheck ?? formatUsdMillions(parsed.data.targetCheckSizeUsd),
+          valuation: parsed.data.valuation ?? formatUsdMillions(parsed.data.valuationUsd, " Pre-Money"),
+          thesisAlignment: parsed.data.thesisAlignment ?? parsed.data.thesisSummary,
+          allowedModels: parsed.data.allowedModels,
+        });
         deps.broadcast?.({ type: "deals_updated", dealId: deal.id });
         return json(res, 201, { deal });
       } catch (error) {

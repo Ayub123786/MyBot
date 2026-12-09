@@ -170,16 +170,24 @@ export function normalizeDeal(raw: any): DealRecord {
     };
   }
 
+  const isDemo = raw.id === "demo-apexflow-ai";
+
   // Parse valuation if string (e.g. "$35.0M Pre-Money" -> 35000000)
-  let valNum = raw.valuationUsd;
-  if (typeof raw.valuation === "string") {
-    const m = raw.valuation.match(/[\d.]+/);
-    if (m) valNum = parseFloat(m[0]) * 1e6;
+  let valNum = typeof raw.valuationUsd === "number" ? raw.valuationUsd : undefined;
+  if (valNum === undefined && typeof raw.valuation === "string") {
+    const m = raw.valuation.match(/([\d.]+)\s*([MK])?/i);
+    if (m) {
+      const mult = m[2]?.toUpperCase() === "K" ? 1e3 : 1e6;
+      valNum = parseFloat(m[1]) * mult;
+    }
   }
-  let checkNum = raw.targetCheckSizeUsd;
-  if (typeof raw.targetCheck === "string") {
-    const m = raw.targetCheck.match(/[\d.]+/);
-    if (m) checkNum = parseFloat(m[0]) * 1e6;
+  let checkNum = typeof raw.targetCheckSizeUsd === "number" ? raw.targetCheckSizeUsd : undefined;
+  if (checkNum === undefined && typeof raw.targetCheck === "string") {
+    const m = raw.targetCheck.match(/([\d.]+)\s*([MK])?/i);
+    if (m) {
+      const mult = m[2]?.toUpperCase() === "K" ? 1e3 : 1e6;
+      checkNum = parseFloat(m[1]) * mult;
+    }
   }
 
   return {
@@ -188,23 +196,23 @@ export function normalizeDeal(raw: any): DealRecord {
     targetCompany: company,
     stage: raw.stage || "Series A",
     sector: raw.sector || "Enterprise Software",
-    valuationUsd: valNum || 35000000,
-    targetCheckSizeUsd: checkNum || 8000000,
+    valuationUsd: valNum ?? (isDemo ? 35000000 : undefined),
+    targetCheckSizeUsd: checkNum ?? (isDemo ? 8000000 : undefined),
     leadPartner: raw.leadPartner || "Investment Lead",
     status: raw.status || "Deep Diligence",
     createdAt: raw.createdAt || new Date().toISOString(),
     updatedAt: raw.updatedAt || new Date().toISOString(),
-    thesisSummary: raw.thesisSummary || raw.thesisAlignment || "High conviction candidate. Exceptional team and strong gross margin expansion.",
+    thesisSummary: raw.thesisSummary || raw.thesisAlignment || (isDemo ? "High conviction candidate. Exceptional team and strong gross margin expansion." : ""),
     allowedModels: raw.allowedModels || [],
     assignedTeamBotIds: raw.assignedTeamBotIds || [],
-    quickMetrics: raw.quickMetrics || {
+    quickMetrics: raw.quickMetrics || (isDemo ? {
       arrUsd: 3200000,
       growthYoYPercent: 142,
       netRetentionPercent: 118,
       grossMarginPercent: 78.4,
       cacPaybackMonths: 11,
       burnMultiple: 1.1,
-    },
+    } : undefined),
     documents,
     findings,
     memo: memoObj,
@@ -225,6 +233,8 @@ export function DealsView() {
   const [previewText, setPreviewText] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [isNewDealOpen, setIsNewDealOpen] = useState(false);
+  const [creatingDeal, setCreatingDeal] = useState(false);
+  const [newDealError, setNewDealError] = useState<string | null>(null);
   const [newDealForm, setNewDealForm] = useState({
     targetCompany: "",
     sector: "Enterprise Software & AI",
@@ -274,19 +284,21 @@ export function DealsView() {
 
     try {
       for (const file of Array.from(files)) {
-        const formData = new FormData();
-        formData.append("file", file);
-
-        const res = await fetch(`/api/deals/${encodeURIComponent(currentDeal.id)}/data-room`, {
-          method: "POST",
-          headers: {
-            "x-deal-scope": currentDeal.id,
+        const res = await fetch(
+          `/api/deals/${encodeURIComponent(currentDeal.id)}/documents?name=${encodeURIComponent(file.name)}`,
+          {
+            method: "POST",
+            headers: {
+              "x-deal-scope": currentDeal.id,
+              "content-type": file.type || "application/octet-stream",
+            },
+            body: file,
           },
-          body: formData,
-        });
+        );
 
         if (!res.ok) {
-          throw new Error(`Upload failed for ${file.name}`);
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err?.error || `Upload failed for ${file.name}`);
         }
       }
       setUploadMessage("Extracted successfully!");
@@ -301,11 +313,15 @@ export function DealsView() {
   };
 
   // Preview extracted text
-  const handlePreviewDoc = async (doc: DealDocument) => {
+  const handlePreviewDoc = async (doc: DealDocument & { extractedText?: string }) => {
     setPreviewDoc(doc);
+    if (typeof doc.extractedText === "string" && doc.extractedText.trim().length > 0) {
+      setPreviewText(doc.extractedText.slice(0, 5000) + (doc.extractedText.length > 5000 ? "\n\n[... truncated preview ...]" : ""));
+      return;
+    }
     setPreviewText("Loading extracted content...");
     try {
-      const res = await fetch(`/api/deals/${encodeURIComponent(currentDeal.id)}/data-room/${encodeURIComponent(doc.id)}/raw`, {
+      const res = await fetch(`/api/deals/${encodeURIComponent(currentDeal.id)}/documents/${encodeURIComponent(doc.id)}/file`, {
         headers: { "x-deal-scope": currentDeal.id },
       });
       if (res.ok) {
@@ -321,21 +337,45 @@ export function DealsView() {
 
   // Create new deal
   const handleCreateDeal = async () => {
-    if (!newDealForm.targetCompany.trim()) return;
+    const company = newDealForm.targetCompany.trim();
+    if (!company) {
+      setNewDealError("Target Company Name is required.");
+      return;
+    }
+    setCreatingDeal(true);
+    setNewDealError(null);
     try {
       const res = await fetch("/api/deals", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(newDealForm),
+        body: JSON.stringify({
+          name: company,
+          company,
+          ...newDealForm,
+        }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        setIsNewDealOpen(false);
-        await loadDeals();
-        setSelectedDealId(data.deal.id);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setNewDealError(data?.error || `Failed to create deal (${res.status})`);
+        return;
       }
-    } catch {
-      // ignore
+      setIsNewDealOpen(false);
+      setNewDealForm({
+        targetCompany: "",
+        sector: "Enterprise Software & AI",
+        stage: "Series A",
+        leadPartner: "Investment Lead",
+        valuationUsd: 40000000,
+        targetCheckSizeUsd: 8000000,
+        thesisSummary: "",
+        allowedModels: [],
+      });
+      await loadDeals();
+      if (data?.deal?.id) setSelectedDealId(data.deal.id);
+    } catch (error) {
+      setNewDealError(error instanceof Error ? error.message : "Network error while creating deal.");
+    } finally {
+      setCreatingDeal(false);
     }
   };
 
@@ -663,7 +703,7 @@ export function DealsView() {
                             <span>Preview</span>
                           </button>
                           <a
-                            href={`/api/deals/${encodeURIComponent(currentDeal.id)}/data-room/${encodeURIComponent(doc.id)}/raw`}
+                            href={`/api/deals/${encodeURIComponent(currentDeal.id)}/documents/${encodeURIComponent(doc.id)}/file`}
                             download={fname}
                             className="flex items-center gap-1 rounded bg-raised px-2.5 py-1 text-ink-secondary text-xs hover:text-ink"
                           >
@@ -1145,20 +1185,31 @@ export function DealsView() {
               </div>
             </div>
 
+            {newDealError && (
+              <div className="mt-4 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+                {newDealError}
+              </div>
+            )}
+
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setIsNewDealOpen(false)}
-                className="rounded-lg border border-edge px-3.5 py-1.5 font-medium text-ink-secondary text-xs hover:text-ink"
+                disabled={creatingDeal}
+                onClick={() => {
+                  setNewDealError(null);
+                  setIsNewDealOpen(false);
+                }}
+                className="rounded-lg border border-edge px-3.5 py-1.5 font-medium text-ink-secondary text-xs hover:text-ink disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="button"
+                disabled={creatingDeal || !newDealForm.targetCompany.trim()}
                 onClick={handleCreateDeal}
-                className="rounded-lg bg-accent px-4 py-1.5 font-medium text-black text-xs hover:opacity-90"
+                className="rounded-lg bg-accent px-4 py-1.5 font-medium text-black text-xs hover:opacity-90 disabled:opacity-50"
               >
-                Create Deal Workspace
+                {creatingDeal ? "Creating..." : "Create Deal Workspace"}
               </button>
             </div>
           </div>
