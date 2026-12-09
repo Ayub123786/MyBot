@@ -138,6 +138,7 @@ describe("environment identity", () => {
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, cloudHome: true, sharedComputers: true }).capabilities)
       .toEqual({ remoteSessions: true, sharedComputers: true, lendingDetails: true, deviceLink: true, cloudHome: true, move: 1, selfUpdate: "operator", emailSignIn: false, jobs: true });
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: true, sharedComputers: true }).capabilities).not.toHaveProperty("deviceLink");
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, passwordSignIn: true }).capabilities.passwordSignIn).toBe(true);
   });
 
   it("falls back to the checkout's package.json version, then to unknown", () => {

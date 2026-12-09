@@ -1,10 +1,11 @@
 // Pairing codes (60-bit, single use, 5 min), sessions (256-bit, only the sha256 stored) and stream tickets (EventSource cannot set headers).
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, unlinkSync } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import { z } from "zod";
 import { writeFileAtomic } from "./atomic.ts";
 import { teamSessionExpiresAt, type TeamMember, type TeamRole } from "./cloud-team.ts";
+import { queueSupabaseSessionSync } from "./supabase.ts";
 
 export type Scope = "admin" | "client";
 export const SCOPES: readonly Scope[] = ["admin", "client"];
@@ -239,8 +240,12 @@ export class SessionRegistry {
     if (this.closed) throw new Error("Session registry is closed.");
     const dir = dirname(this.options.file);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileAtomic(this.options.file, JSON.stringify({ version: 1, sessions: this.sessions }, null, 2) + "\n", { mode: 0o600 });
+    const payload = JSON.stringify({ version: 1, sessions: this.sessions }, null, 2) + "\n";
+    writeFileAtomic(this.options.file, payload, { mode: 0o600 });
     this.syncDirectory();
+    if (basename(this.options.file) === "sessions.json") {
+      queueSupabaseSessionSync(payload);
+    }
   }
 
   /** Call after HTTP/stream shutdown. Never remove the open marker before the reduced set is saved. */

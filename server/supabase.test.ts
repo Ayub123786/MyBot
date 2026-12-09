@@ -12,9 +12,12 @@ import {
   isSupabaseEnabled,
   queueSupabaseAuditSync,
   queueSupabaseBotsSync,
+  queueSupabaseConfigSync,
   queueSupabaseDealDocSync,
   queueSupabaseDealSync,
+  queueSupabaseEnvironmentIdSync,
   queueSupabaseMessageSync,
+  queueSupabaseSessionSync,
   resetSupabaseForTest,
   SUPABASE_SCHEMA_SQL,
 } from "./supabase.ts";
@@ -74,7 +77,8 @@ function makeMockSupabase(seed: {
             uploads.push({ bucket, path, bytes: bytes.length });
             return { data: { path }, error: null };
           },
-          async download() {
+          async download(path: string) {
+            if (path.startsWith("_system/")) return { data: null, error: { message: "not found" } };
             return { data: new Blob(["pdf-bytes"]), error: null };
           },
         };
@@ -192,5 +196,66 @@ describe("Supabase persistence adapter", () => {
     ]) {
       expect(SUPABASE_SCHEMA_SQL).toContain(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;`);
     }
+  });
+
+  it("hydrates and syncs system state (environment-id, sessions.json, config.json) across restarts", async () => {
+    dataDir = mkdtempSync(join(tmpdir(), "omb-supabase-sys-"));
+    const savedEnvId = "11111111-2222-4333-8444-555555555555";
+    const savedSessions = JSON.stringify({ version: 1, sessions: [{ id: "s1", tokenHash: "a".repeat(64) }] });
+    const savedConfig = JSON.stringify({ openai: { key: "sk-persisted" } });
+    const uploaded = new Map<string, string>();
+    const client = {
+      from() {
+        const res = Promise.resolve({ data: [], error: null });
+        let builder: unknown;
+        builder = Object.assign(res, {
+          select: () => builder,
+          order: () => builder,
+          limit: () => res,
+          eq: () => builder,
+          in: () => res,
+          delete: () => builder,
+          upsert: () => Promise.resolve({ data: null, error: null }),
+        });
+        return builder;
+      },
+      storage: {
+        async getBucket() { return { data: { id: "mybot-deal-documents" }, error: null }; },
+        async createBucket() { return { data: { name: "mybot-deal-documents" }, error: null }; },
+        from() {
+          return {
+            async upload(path: string, bytes: Buffer) {
+              uploaded.set(path, bytes.toString("utf8"));
+              return { data: { path }, error: null };
+            },
+            async download(path: string) {
+              if (path === "_system/environment-id") return { data: new Blob([savedEnvId]), error: null };
+              if (path === "_system/sessions.json") return { data: new Blob([savedSessions]), error: null };
+              if (path === "_system/config.json") return { data: new Blob([savedConfig]), error: null };
+              return { data: null, error: { message: "not found" } };
+            },
+          };
+        },
+      },
+    } as unknown as SupabaseClient;
+
+    const status = await initSupabasePersistence({
+      dataDir,
+      allowInTest: true,
+      client,
+      env: { SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-key" },
+    });
+    expect(status.connected).toBe(true);
+    expect(readFileSync(join(dataDir, "environment-id"), "utf8").trim()).toBe(savedEnvId);
+    expect(readFileSync(join(dataDir, "sessions.json"), "utf8")).toBe(savedSessions);
+    expect(readFileSync(join(dataDir, "config.json"), "utf8")).toBe(savedConfig);
+
+    queueSupabaseEnvironmentIdSync(savedEnvId);
+    queueSupabaseSessionSync(savedSessions);
+    queueSupabaseConfigSync(savedConfig);
+    await flushSupabaseSync();
+    expect(uploaded.get("_system/environment-id")).toBe(`${savedEnvId}\n`);
+    expect(uploaded.get("_system/sessions.json")).toBe(savedSessions);
+    expect(uploaded.get("_system/config.json")).toBe(savedConfig);
   });
 });

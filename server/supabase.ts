@@ -292,14 +292,98 @@ async function hydrateBotsAndGroups(
   return { bots: botsCount, groups: groupsCount };
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const SYSTEM_FILES: ReadonlyArray<{
+  file: string;
+  storagePath: string;
+  isValid: (text: string) => boolean;
+}> = [
+  {
+    file: "environment-id",
+    storagePath: "_system/environment-id",
+    isValid: (text) => UUID_PATTERN.test(text.trim()),
+  },
+  {
+    file: "sessions.json",
+    storagePath: "_system/sessions.json",
+    isValid: (text) => {
+      try {
+        const parsed = JSON.parse(text) as { version?: unknown; sessions?: unknown };
+        return Boolean(parsed && typeof parsed === "object" && parsed.version === 1 && Array.isArray(parsed.sessions));
+      } catch {
+        return false;
+      }
+    },
+  },
+  {
+    file: "config.json",
+    storagePath: "_system/config.json",
+    isValid: (text) => {
+      try {
+        const parsed = JSON.parse(text);
+        return Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed));
+      } catch {
+        return false;
+      }
+    },
+  },
+];
+
+async function hydrateSystemFiles(client: SupabaseClient, dataDir: string, bucket: string): Promise<number> {
+  let restored = 0;
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  for (const entry of SYSTEM_FILES) {
+    const localPath = join(dataDir, entry.file);
+    try {
+      const downloaded = await client.storage.from(bucket).download(entry.storagePath);
+      if (!downloaded.error && downloaded.data) {
+        const remoteText = await downloaded.data.text();
+        if (entry.isValid(remoteText) && !existsSync(localPath)) {
+          writeFileSync(localPath, remoteText, { encoding: "utf8", mode: 0o600 });
+          restored += 1;
+        }
+        continue;
+      }
+    } catch {
+      // Missing remote object or transient download error: backfill from local if present.
+    }
+    if (existsSync(localPath)) {
+      try {
+        const localText = readFileSync(localPath, "utf8");
+        if (entry.isValid(localText)) {
+          await client.storage.from(bucket).upload(entry.storagePath, Buffer.from(localText, "utf8"), {
+            contentType: entry.file.endsWith(".json") ? "application/json" : "text/plain",
+            upsert: true,
+          });
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+  }
+  return restored;
+}
+
 async function hydrateMessages(client: SupabaseClient, dataDir: string): Promise<number> {
   const dbPath = join(dataDir, "messages.db");
-  const msgRes = await client
-    .from("mybot_messages")
-    .select("thread_id, id, at, role, kind, text, data")
-    .order("at", { ascending: true });
-  if (msgRes.error) throw new Error(`mybot_messages select: ${msgRes.error.message}`);
-  const remoteMessages = msgRes.data ?? [];
+  const remoteMessages: Array<{ thread_id: string; id: string; at: number; role: string; kind: string; text: string | null; data: unknown }> = [];
+  const PAGE_SIZE = 1000;
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const query = client
+      .from("mybot_messages")
+      .select("thread_id, id, at, role, kind, text, data")
+      .order("at", { ascending: true }) as unknown as {
+        range?: (from: number, to: number) => Promise<{ data: typeof remoteMessages | null; error: { message: string } | null }>;
+      } & Promise<{ data: typeof remoteMessages | null; error: { message: string } | null }>;
+    const msgRes = typeof query.range === "function"
+      ? await query.range(offset, offset + PAGE_SIZE - 1)
+      : await query;
+    if (msgRes.error) throw new Error(`mybot_messages select: ${msgRes.error.message}`);
+    const batch = msgRes.data ?? [];
+    remoteMessages.push(...batch);
+    if (typeof query.range !== "function" || batch.length < PAGE_SIZE) break;
+  }
 
   const stateRes = await client.from("mybot_thread_state").select("thread_id, active_leaf_id");
   if (stateRes.error) throw new Error(`mybot_thread_state select: ${stateRes.error.message}`);
@@ -575,6 +659,7 @@ export async function initSupabasePersistence(options: SupabaseInitOptions): Pro
     statusState.tablesReady = true;
     statusState.connected = true;
     statusState.bucketReady = await ensureStorageBucket(client, bucket, options.log);
+    const systemRestored = statusState.bucketReady ? await hydrateSystemFiles(client, options.dataDir, bucket) : 0;
 
     const [{ bots, groups }, messages, deals, auditLogs] = await Promise.all([
       hydrateBotsAndGroups(client, options.dataDir),
@@ -586,7 +671,7 @@ export async function initSupabasePersistence(options: SupabaseInitOptions): Pro
     activeClient = client;
     statusState.hydrated = { bots, groups, messages, deals, auditLogs };
     options.log?.(
-      `[supabase] connected to ${url ?? "injected-client"} (hydrated deals=${deals}, bots=${bots}, groups=${groups}, messages=${messages}, audit=${auditLogs})`,
+      `[supabase] connected to ${url ?? "injected-client"} (hydrated deals=${deals}, bots=${bots}, groups=${groups}, messages=${messages}, audit=${auditLogs}, system=${systemRestored})`,
     );
   } catch (error) {
     const message = scrubPostgresUrlCredentials(error instanceof Error ? error.message : String(error));
@@ -770,6 +855,31 @@ export function queueSupabaseDealDocSync(
     }, { onConflict: "deal_id,id" });
     if (error) throw new Error(error.message);
   });
+}
+
+function queueSystemFileSync(label: string, storagePath: string, content: string, contentType: string): void {
+  enqueueSync(label, async (client) => {
+    if (!statusState.bucketReady) return;
+    const upload = await client.storage.from(activeBucket).upload(storagePath, Buffer.from(content, "utf8"), {
+      contentType,
+      upsert: true,
+    });
+    if (upload.error) throw new Error(upload.error.message);
+  });
+}
+
+export function queueSupabaseEnvironmentIdSync(environmentId: string): void {
+  const trimmed = environmentId.trim();
+  if (!UUID_PATTERN.test(trimmed)) return;
+  queueSystemFileSync("syncEnvironmentId", "_system/environment-id", `${trimmed}\n`, "text/plain");
+}
+
+export function queueSupabaseSessionSync(rawSessionsJson: string): void {
+  queueSystemFileSync("syncSessions", "_system/sessions.json", rawSessionsJson, "application/json");
+}
+
+export function queueSupabaseConfigSync(rawConfigJson: string): void {
+  queueSystemFileSync("syncConfig", "_system/config.json", rawConfigJson, "application/json");
 }
 
 export function queueSupabaseAuditSync(entry: Record<string, unknown>): void {

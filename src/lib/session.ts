@@ -3,7 +3,7 @@ export interface EnvironmentDescriptor {
   label: string;
   platform: string;
   version: string;
-  capabilities: { remoteSessions: true; selfUpdate: "desktop-managed" | "operator"; emailSignIn?: boolean; sharedComputers?: true; cloudHome?: true };
+  capabilities: { remoteSessions: true; selfUpdate: "desktop-managed" | "operator"; emailSignIn?: boolean; passwordSignIn?: boolean; sharedComputers?: true; cloudHome?: true };
 }
 
 /** A Team Cloud's session: the team and this person's role in it (owner, admin or member). */
@@ -183,6 +183,10 @@ export function verifyEmailSignIn(input: { email: string; code: string; label: s
 
 export function verifyEmailToken(input: { accessToken: string; label: string }, fetchImpl: typeof fetch = fetch): Promise<{ ok: true } | { ok: false; error: string }> {
   return postAuth("/api/auth/email/verify", { accessToken: input.accessToken, label: input.label }, fetchImpl);
+}
+
+export function signInWithPassword(input: { password: string; label: string }, fetchImpl: typeof fetch = fetch): Promise<{ ok: true } | { ok: false; error: string }> {
+  return postAuth("/api/auth/password", { password: input.password, label: input.label }, fetchImpl);
 }
 
 export function reasonWorthShowing(reason: string | undefined): string | null {

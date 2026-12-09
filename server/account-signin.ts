@@ -2,6 +2,7 @@
 // verification runs server-side, so a browser only talks to this server, and a
 // server with an empty allow-list does not expose the routes. The result is an
 // ordinary local session.
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { resolveCompanionControlPlaneURL } from "../electron/companion-account-service.mjs";
 import { ControlPlaneError, createControlPlaneClient, normalizeAccountEmail, type ControlPlaneClient } from "../electron/control-plane-client.mjs";
@@ -206,4 +207,29 @@ export function createEmailSignIn(options: {
 function unavailable(error: unknown): SignInFailure {
   const detail = error instanceof ControlPlaneError ? `${error.code}${error.status ? ` (${error.status})` : ""}` : error instanceof Error ? error.message : String(error);
   return { ok: false, status: 502, error: `the sign-in service could not be reached (${detail}); try again in a moment` };
+}
+
+export interface PasswordSignIn {
+  enabled(): boolean;
+  verify(password: string): { ok: true; scopes: Scope[] } | SignInFailure;
+}
+
+const sha256 = (value: string) => createHash("sha256").update(value, "utf8").digest();
+
+/** Server-configured admin password sign-in via OMB_SIGNIN_PASSWORD (constant-time SHA-256 comparison). */
+export function createPasswordSignIn(options: { env?: NodeJS.ProcessEnv } = {}): PasswordSignIn {
+  const env = options.env ?? process.env;
+  const configured = () => (env.OMB_SIGNIN_PASSWORD ?? "").trim();
+  return {
+    enabled: () => configured().length > 0,
+    verify(rawPassword) {
+      const expected = configured();
+      if (!expected) return { ok: false, status: 404, error: "password sign-in is not configured on this server" };
+      if (!rawPassword) return { ok: false, status: 400, error: "enter the server password" };
+      if (!timingSafeEqual(sha256(rawPassword), sha256(expected))) {
+        return { ok: false, status: 401, error: "incorrect password; try again" };
+      }
+      return { ok: true, scopes: ["admin", "client"] };
+    },
+  };
 }

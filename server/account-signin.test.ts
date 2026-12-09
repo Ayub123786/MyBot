@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { describe, expect, it, vi } from "vitest";
 
-import { allowedScopes, createEmailSignIn, parseAllowList, signInEnabled } from "./account-signin.ts";
+import { allowedScopes, createEmailSignIn, createPasswordSignIn, parseAllowList, signInEnabled } from "./account-signin.ts";
 import { startControlPlaneStub } from "./testing/control-plane-stub.ts";
 
 describe("the sign-in allow-list", () => {
@@ -127,5 +127,19 @@ describe("the exchange with the control plane", () => {
     const badRes = await invalid.start("a@b.test");
     expect(badRes).toMatchObject({ ok: false, status: 502 });
     expect(badRes.ok ? "" : badRes.error).toContain("OMB_CONTROL_PLANE_URL is set but is not an https address");
+  });
+});
+
+describe("password sign-in", () => {
+  it("verifies OMB_SIGNIN_PASSWORD with constant-time comparison and rejects empty or wrong passwords", () => {
+    const off = createPasswordSignIn({ env: {} });
+    expect(off.enabled()).toBe(false);
+    expect(off.verify("anything")).toMatchObject({ ok: false, status: 404 });
+
+    const on = createPasswordSignIn({ env: { OMB_SIGNIN_PASSWORD: "super-secret-password" } });
+    expect(on.enabled()).toBe(true);
+    expect(on.verify("")).toMatchObject({ ok: false, status: 400 });
+    expect(on.verify("wrong-password")).toMatchObject({ ok: false, status: 401 });
+    expect(on.verify("super-secret-password")).toEqual({ ok: true, scopes: ["admin", "client"] });
   });
 });

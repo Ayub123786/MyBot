@@ -30,3 +30,5 @@ services:
         sync: false
       - key: OMB_SIGNIN_EMAILS
         sync: false
+      - key: OMB_SIGNIN_PASSWORD
+        sync: false
