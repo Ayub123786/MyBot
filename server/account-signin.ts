@@ -40,6 +40,7 @@ export interface EmailSignIn {
   enabled(): boolean;
   start(email: string): Promise<{ ok: true } | SignInFailure>;
   verify(email: string, code: string): Promise<{ ok: true; email: string; userId: string; scopes: Scope[] } | SignInFailure>;
+  verifyAccessToken(accessToken: string): Promise<{ ok: true; email: string; userId: string; scopes: Scope[] } | SignInFailure>;
 }
 
 const NOT_WELCOME: SignInFailure = { ok: false, status: 403, error: "this email is not on this server's sign-in list; ask the server's owner to add it" };
@@ -95,9 +96,14 @@ export function createEmailSignIn(options: {
       try {
         const backend = resolveBackend();
         if (backend.kind === "supabase") {
+          const publicUrl = env.OMB_PUBLIC_URL?.trim().replace(/\/+$/, "");
+          const emailRedirectTo = publicUrl ? `${publicUrl}/pair` : undefined;
           const { error } = await backend.client.auth.signInWithOtp({
             email,
-            options: { shouldCreateUser: true },
+            options: {
+              shouldCreateUser: true,
+              ...(emailRedirectTo ? { emailRedirectTo } : {}),
+            },
           });
           if (error) return isRateLimit(error) ? TOO_MANY_ATTEMPTS : unavailable(error);
           return { ok: true };
@@ -164,6 +170,35 @@ export function createEmailSignIn(options: {
       const scopes = allowedScopes(verified.user.email, allow());
       if (!scopes) return NOT_WELCOME;
       return { ok: true, email: verified.user.email, userId: verified.user.id, scopes };
+    },
+    async verifyAccessToken(rawToken) {
+      const accessToken = rawToken.trim();
+      if (!accessToken) return { ok: false, status: 400, error: "missing sign-in token; request a new link" };
+      let backend: ReturnType<typeof resolveBackend>;
+      try {
+        backend = resolveBackend();
+      } catch (error) {
+        return unavailable(error);
+      }
+      if (backend.kind !== "supabase") {
+        return { ok: false, status: 400, error: "link sign-in requires Supabase Auth" };
+      }
+      try {
+        const { data, error } = await backend.client.auth.getUser(accessToken);
+        if (error) {
+          if (isRateLimit(error)) return TOO_MANY_ATTEMPTS;
+          if (error.status === 400 || error.status === 401 || error.status === 403 || /invalid|expired|jwt/i.test(error.message)) {
+            return { ok: false, status: 401, error: "that sign-in link has expired or is invalid; request a new one" };
+          }
+          return unavailable(error);
+        }
+        const email = normalizeAccountEmail(data.user?.email ?? "");
+        const scopes = email ? allowedScopes(email, allow()) : null;
+        if (!email || !scopes || !data.user) return NOT_WELCOME;
+        return { ok: true, email, userId: data.user.id || email, scopes };
+      } catch (error) {
+        return unavailable(error);
+      }
     },
   };
 }

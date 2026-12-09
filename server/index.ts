@@ -13685,9 +13685,10 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         }
         return json(res, 200, { ok: true });
       }
+      const accessToken = typeof body?.accessToken === "string" ? body.accessToken.trim() : "";
       const code = typeof body?.code === "string" ? body.code : "";
       const label = typeof body?.label === "string" ? body.label : "";
-      const verified = await emailSignIn.verify(email, code);
+      const verified = accessToken ? await emailSignIn.verifyAccessToken(accessToken) : await emailSignIn.verify(email, code);
       if (!verified.ok) {
         if (verified.status === 401 || verified.status === 403) sessions.noteFailure(source);
         console.warn(`email sign-in refused from ${source}: ${verified.error}`);

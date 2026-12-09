@@ -10,7 +10,9 @@ import {
   readSessionState,
   reasonWorthShowing,
   startEmailSignIn,
+  takeSupabaseAccessTokenFromLocation,
   verifyEmailSignIn,
+  verifyEmailToken,
   type EnvironmentDescriptor,
   type SessionState,
 } from "../lib/session";
@@ -26,7 +28,7 @@ export function pairsAutomatically(initialCode: string | null, desktop = typeof 
 }
 
 export function pairIntro({ mode, sent, email, cloudHome }: { mode: "email" | "code" | null; sent: boolean; email: string; cloudHome: boolean }): string {
-  if (mode === "email") return sent ? `We emailed a one-time code to ${email}. It works once and expires in ten minutes.` : "Enter your email and we will send you a one-time code.";
+  if (mode === "email") return sent ? `We emailed a sign-in link and code to ${email}. Click the link in the email or enter the code below.` : "Enter your email and we will send you a sign-in link or one-time code.";
   if (cloudHome) return `To open the Cloud, choose Open the Cloud in the ${APP_NAME} app on your computer (Settings → ${APP_NAME} Cloud), or Use in your browser on your Plan page. Have a pairing code? Enter it below.`;
   return "Enter the pairing code shown on the server. Codes work once and expire after five minutes.";
 }
@@ -59,6 +61,22 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
   }, []);
 
   useEffect(() => {
+    const callback = takeSupabaseAccessTokenFromLocation();
+    if (callback) {
+      if ("error" in callback) {
+        setError(callback.error);
+      } else {
+        setOpening(true);
+        void verifyEmailToken({ accessToken: callback.accessToken, label }).then((result) => {
+          if (result.ok) {
+            location.replace(pairedDestination(location.search));
+            return;
+          }
+          setOpening(false);
+          setError(result.error);
+        });
+      }
+    }
     void fetch("/.well-known/openmausbot/environment")
       .then((r) => (r.ok ? r.json() : null))
       .then((d: EnvironmentDescriptor | null) => {

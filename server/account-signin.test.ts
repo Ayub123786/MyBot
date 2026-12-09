@@ -71,10 +71,21 @@ describe("the exchange with the control plane", () => {
         ? { data: { user: { id: "sb-user-1", email: "bhavyyaa106@gmail.com" }, session: null }, error: null }
         : { data: { user: null, session: null }, error: { message: "Token has expired or is invalid", status: 401 } },
     );
-    const supabaseClient = { auth: { signInWithOtp, verifyOtp } } as unknown as SupabaseClient;
+    const getUser = vi.fn(async (jwt: string) =>
+      jwt === "valid-jwt"
+        ? { data: { user: { id: "sb-user-1", email: "bhavyyaa106@gmail.com" } }, error: null }
+        : jwt === "other-jwt"
+          ? { data: { user: { id: "sb-user-2", email: "stranger@example.test" } }, error: null }
+          : { data: { user: null }, error: { message: "invalid JWT", status: 401 } },
+    );
+    const supabaseClient = { auth: { signInWithOtp, verifyOtp, getUser } } as unknown as SupabaseClient;
     const signIn = createEmailSignIn({
       allow: { admins: ["bhavyyaa106@gmail.com"], members: [] },
-      env: { SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role" },
+      env: {
+        SUPABASE_URL: "https://example.supabase.co",
+        SUPABASE_SERVICE_ROLE_KEY: "service-role",
+        OMB_PUBLIC_URL: "https://mybot-2khy.onrender.com/",
+      },
       supabaseClient,
     });
 
@@ -82,11 +93,23 @@ describe("the exchange with the control plane", () => {
     expect(signInWithOtp).not.toHaveBeenCalled();
 
     expect(await signIn.start("Bhavyyaa106@gmail.com")).toEqual({ ok: true });
-    expect(signInWithOtp).toHaveBeenCalledWith({ email: "bhavyyaa106@gmail.com", options: { shouldCreateUser: true } });
+    expect(signInWithOtp).toHaveBeenCalledWith({
+      email: "bhavyyaa106@gmail.com",
+      options: { shouldCreateUser: true, emailRedirectTo: "https://mybot-2khy.onrender.com/pair" },
+    });
 
     expect(await signIn.verify("bhavyyaa106@gmail.com", "12")).toMatchObject({ ok: false, status: 400 });
     expect(await signIn.verify("bhavyyaa106@gmail.com", "999999")).toMatchObject({ ok: false, status: 401 });
     expect(await signIn.verify("bhavyyaa106@gmail.com", "123 456")).toEqual({
+      ok: true,
+      email: "bhavyyaa106@gmail.com",
+      userId: "sb-user-1",
+      scopes: ["admin", "client"],
+    });
+
+    expect(await signIn.verifyAccessToken("bad-jwt")).toMatchObject({ ok: false, status: 401 });
+    expect(await signIn.verifyAccessToken("other-jwt")).toMatchObject({ ok: false, status: 403 });
+    expect(await signIn.verifyAccessToken("valid-jwt")).toEqual({
       ok: true,
       email: "bhavyyaa106@gmail.com",
       userId: "sb-user-1",

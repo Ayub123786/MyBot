@@ -59,5 +59,5 @@ it("My Cloud says where its connection starts, never 'the code shown on the serv
   expect(cloud).not.toContain("shown on the server");
   expect(pairIntro({ mode: "code", sent: false, email: "", cloudHome: false })).toContain("shown on the server");
   expect(pairIntro({ mode: "email", sent: true, email: "a@b.test", cloudHome: false })).toContain("a@b.test");
-  expect(pairIntro({ mode: "email", sent: true, email: "a@b.test", cloudHome: false })).toContain("one-time code");
+  expect(pairIntro({ mode: "email", sent: true, email: "a@b.test", cloudHome: false })).toContain("sign-in link");
 });
