@@ -1,0 +1,133 @@
+// Pre-auth email OTP / magic-link and password sign-in routes, called before the session auth gate in server/index.ts.
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { EmailSignIn, PasswordSignIn } from "../account-signin.ts";
+import { environmentDescriptor } from "../environment.ts";
+import type { json as jsonFn, readBody as readBodyFn } from "../harness/http.ts";
+import { labelFromUserAgent, requestOrigin, requestSource, serializeSessionCookie } from "../request-auth.ts";
+import { cookieMaxAgeSeconds, type SessionRegistry } from "../sessions.ts";
+
+export interface AccountAuthDeps {
+  cloudHome: boolean;
+  cloudPersonalRefusal: string;
+  emailSignIn: EmailSignIn;
+  passwordSignIn: PasswordSignIn;
+  sessions: SessionRegistry;
+  sessionCookie: string;
+  environmentBase: () => Omit<Parameters<typeof environmentDescriptor>[0], "emailSignIn" | "passwordSignIn">;
+  json: typeof jsonFn;
+  readBody: typeof readBodyFn;
+}
+
+export interface AccountAuthContext {
+  req: IncomingMessage;
+  res: ServerResponse;
+  method: string;
+  path: string;
+}
+
+const PASSWORD_PATH = "/api/auth/password";
+const EMAIL_START_PATH = "/api/auth/email/start";
+const EMAIL_VERIFY_PATH = "/api/auth/email/verify";
+
+/** Handle pre-auth email and password sign-in requests; returns true if the request was answered. */
+export function createAccountAuthHandler(deps: AccountAuthDeps): (ctx: AccountAuthContext) => Promise<boolean> {
+  const { cloudHome, cloudPersonalRefusal, emailSignIn, passwordSignIn, sessions, sessionCookie, environmentBase, json, readBody } = deps;
+
+  return async ({ req, res, method, path }) => {
+    if (method !== "POST") return false;
+    const isPassword = path === PASSWORD_PATH;
+    const isEmailStart = path === EMAIL_START_PATH;
+    const isEmailVerify = path === EMAIL_VERIFY_PATH;
+    if (!isPassword && !isEmailStart && !isEmailVerify) return false;
+
+    // Never on a Cloud home: it is personal, and the owner's devices sign in through the Admin.
+    if (cloudHome) {
+      json(res, 403, { error: cloudPersonalRefusal, code: "cloud_personal" });
+      return true;
+    }
+
+    if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) {
+      json(res, 415, { error: "send the sign-in request as JSON (content-type: application/json)" });
+      return true;
+    }
+
+    const source = requestSource(req);
+    const allowed = sessions.attemptAllowed(source);
+    if (!allowed.ok) {
+      json(res, 429, { error: `too many failed sign-in attempts from your address; try again in ${Math.ceil(allowed.retryAfterMs / 1000)}s` });
+      return true;
+    }
+
+    if (isPassword) {
+      if (!passwordSignIn.enabled()) {
+        json(res, 404, { error: "password sign-in is not configured on this server" });
+        return true;
+      }
+      const body = await readBody(req);
+      const password = typeof body?.password === "string" ? body.password : "";
+      const label = typeof body?.label === "string" ? body.label : "";
+      const verified = passwordSignIn.verify(password);
+      if (!verified.ok) {
+        if (verified.status === 401 || verified.status === 403) sessions.noteFailure(source);
+        json(res, verified.status, { error: verified.error });
+        return true;
+      }
+      sessions.clearFailures(source);
+      const issued = sessions.issue({ label: label.trim() || labelFromUserAgent(req.headers["user-agent"]), scopes: verified.scopes });
+      const environment = environmentDescriptor({
+        ...environmentBase(),
+        emailSignIn: emailSignIn.enabled(),
+        passwordSignIn: true,
+      });
+      const secure = requestOrigin(req)?.startsWith("https://") === true;
+      res.setHeader("set-cookie", serializeSessionCookie(sessionCookie, issued.token, { secure, maxAgeSeconds: cookieMaxAgeSeconds(issued.session) }));
+      json(res, 200, { session: issued.session, environment });
+      return true;
+    }
+
+    if (!emailSignIn.enabled()) {
+      json(res, 404, { error: "email sign-in is not set up on this server; use a pairing code" });
+      return true;
+    }
+
+    const body = await readBody(req);
+    const email = typeof body?.email === "string" ? body.email : "";
+    if (isEmailStart) {
+      const started = await emailSignIn.start(email);
+      if (!started.ok) {
+        if (started.status === 403) sessions.noteFailure(source);
+        json(res, started.status, { error: started.error });
+        return true;
+      }
+      json(res, 200, { ok: true });
+      return true;
+    }
+
+    const accessToken = typeof body?.accessToken === "string" ? body.accessToken.trim() : "";
+    const code = typeof body?.code === "string" ? body.code : "";
+    const label = typeof body?.label === "string" ? body.label : "";
+    const verified = accessToken ? await emailSignIn.verifyAccessToken(accessToken) : await emailSignIn.verify(email, code);
+    if (!verified.ok) {
+      if (verified.status === 401 || verified.status === 403) sessions.noteFailure(source);
+      console.warn(`email sign-in refused from ${source}: ${verified.error}`);
+      json(res, verified.status, { error: verified.error });
+      return true;
+    }
+    sessions.clearFailures(source);
+    const issued = sessions.issue({
+      label: label.trim() || labelFromUserAgent(req.headers["user-agent"]),
+      scopes: verified.scopes,
+      userId: verified.userId,
+      email: verified.email,
+    });
+    const environment = environmentDescriptor({
+      ...environmentBase(),
+      emailSignIn: true,
+      passwordSignIn: passwordSignIn.enabled(),
+    });
+    const secure = requestOrigin(req)?.startsWith("https://") === true;
+    res.setHeader("set-cookie", serializeSessionCookie(sessionCookie, issued.token, { secure, maxAgeSeconds: cookieMaxAgeSeconds(issued.session) }));
+    json(res, 200, { session: issued.session, environment });
+    return true;
+  };
+}

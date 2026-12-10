@@ -15,7 +15,7 @@ const HARD_CAP = 2000;
 const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
-  "server/index.ts": 17010,
+  "server/index.ts": 17003,
   "src/state/store.tsx": 3525,
   "electron/main.mjs": 3328,
   "server/store.ts": 2450,
@@ -38,7 +38,7 @@ const LINES: Record<string, number> = {
   "server/vps-computer.ts": 1369,
   "scripts/mcp-server.ts": 1487,
   "server/boat.ts": 1258,
-  "src/components/deals/DealsView.tsx": 1169,
+  "src/components/deals/DealsView.tsx": 1029,
   "server/drivers/pi.ts": 1150,
   "server/container-computer.ts": 1249,
   "src/components/Composer.tsx": 1072,
