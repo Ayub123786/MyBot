@@ -60,5 +60,6 @@ it("My Cloud says where its connection starts, never 'the code shown on the serv
   expect(pairIntro({ mode: "code", sent: false, email: "", cloudHome: false })).toContain("shown on the server");
   expect(pairIntro({ mode: "email", sent: true, email: "a@b.test", cloudHome: false })).toContain("a@b.test");
   expect(pairIntro({ mode: "email", sent: true, email: "a@b.test", cloudHome: false })).toContain("sign-in link");
+  expect(pairIntro({ mode: "email", sent: false, email: "", cloudHome: false, googleSignIn: true })).toContain("Continue with Google");
   expect(pairIntro({ mode: "password", sent: false, email: "", cloudHome: false })).toContain("password");
 });

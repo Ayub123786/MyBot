@@ -139,6 +139,11 @@ describe("environment identity", () => {
       .toEqual({ remoteSessions: true, sharedComputers: true, lendingDetails: true, deviceLink: true, cloudHome: true, move: 1, selfUpdate: "operator", emailSignIn: false, jobs: true });
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: true, sharedComputers: true }).capabilities).not.toHaveProperty("deviceLink");
     expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, passwordSignIn: true }).capabilities.passwordSignIn).toBe(true);
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false, googleSignIn: true }).capabilities.googleSignIn).toBe(true);
+    delete process.env.OMB_ENVIRONMENT_LABEL;
+    process.env.RENDER_SERVICE_NAME = "mybot";
+    expect(environmentDescriptor({ environmentId: "abc", desktopManaged: false }).label).toBe("mybot");
+    delete process.env.RENDER_SERVICE_NAME;
   });
 
   it("falls back to the checkout's package.json version, then to unknown", () => {

@@ -792,20 +792,10 @@ const emailSignIn = createEmailSignIn({
 });
 const passwordSignIn = createPasswordSignIn();
 const accountAuthHandler = createAccountAuthHandler({
-  cloudHome: Boolean(CLOUD_HOME),
-  cloudPersonalRefusal: CLOUD_PERSONAL_REFUSAL,
-  emailSignIn,
-  passwordSignIn,
-  sessions,
-  sessionCookie: SESSION_COOKIE,
-  environmentBase: () => ({
-    environmentId: ENVIRONMENT_ID,
-    ...TEAM_LABEL,
-    desktopManaged: DESKTOP_MANAGED,
-    sharedComputers: lendingEnabled(),
-  }),
-  json,
-  readBody,
+  cloudHome: Boolean(CLOUD_HOME), hostedWorkspace: HOSTED_WORKSPACE, remoteAccessRefusal: () => managedPolicy.remoteAccessRefusal(),
+  publicUrl, cloudPersonalRefusal: CLOUD_PERSONAL_REFUSAL, emailSignIn, passwordSignIn, sessions, sessionCookie: SESSION_COOKIE,
+  environmentBase: () => ({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, sharedComputers: lendingEnabled() }),
+  json, readBody,
 });
 let customDomainRevision = 0;
 function savedCustomDomain(): string | null {
@@ -13681,6 +13671,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         ...TEAM_LABEL,
         desktopManaged: DESKTOP_MANAGED,
         emailSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.enabled(),
+        googleSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.googleEnabled(),
         passwordSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && passwordSignIn.enabled(),
         sharedComputers: lendingEnabled(),
         cloudHome: Boolean(CLOUD_HOME),
@@ -13717,7 +13708,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         console.warn(`pairing refused from ${requestSource(req)}: ${result.error}`);
         return json(res, result.status, { error: result.error });
       }
-      const environment = environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: !CLOUD_HOME && emailSignIn.enabled(), passwordSignIn: !CLOUD_HOME && passwordSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME) });
+      const environment = environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: !CLOUD_HOME && emailSignIn.enabled(), googleSignIn: !CLOUD_HOME && emailSignIn.googleEnabled(), passwordSignIn: !CLOUD_HOME && passwordSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME) });
       if (wantsCookie) {
         const previous = browser ? sessions.authenticate(parseCookies(req.headers.cookie).get(SESSION_COOKIE)) : null;
         if (previous && previous.id !== result.session.id) sessions.revoke(previous.id);

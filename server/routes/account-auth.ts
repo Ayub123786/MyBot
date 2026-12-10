@@ -8,12 +8,15 @@ import { cookieMaxAgeSeconds, type SessionRegistry } from "../sessions.ts";
 
 export interface AccountAuthDeps {
   cloudHome: boolean;
+  hostedWorkspace?: boolean;
+  remoteAccessRefusal?: () => string | null | undefined;
+  publicUrl?: () => string | null;
   cloudPersonalRefusal: string;
   emailSignIn: EmailSignIn;
   passwordSignIn: PasswordSignIn;
   sessions: SessionRegistry;
   sessionCookie: string;
-  environmentBase: () => Omit<Parameters<typeof environmentDescriptor>[0], "emailSignIn" | "passwordSignIn">;
+  environmentBase: () => Omit<Parameters<typeof environmentDescriptor>[0], "emailSignIn" | "googleSignIn" | "passwordSignIn">;
   json: typeof jsonFn;
   readBody: typeof readBodyFn;
 }
@@ -28,12 +31,29 @@ export interface AccountAuthContext {
 const PASSWORD_PATH = "/api/auth/password";
 const EMAIL_START_PATH = "/api/auth/email/start";
 const EMAIL_VERIFY_PATH = "/api/auth/email/verify";
+const GOOGLE_START_PATH = "/api/auth/google/start";
 
-/** Handle pre-auth email and password sign-in requests; returns true if the request was answered. */
+/** Handle pre-auth email, Google OAuth, and password sign-in requests; returns true if the request was answered. */
 export function createAccountAuthHandler(deps: AccountAuthDeps): (ctx: AccountAuthContext) => Promise<boolean> {
-  const { cloudHome, cloudPersonalRefusal, emailSignIn, passwordSignIn, sessions, sessionCookie, environmentBase, json, readBody } = deps;
+  const { cloudHome, hostedWorkspace, remoteAccessRefusal, publicUrl, cloudPersonalRefusal, emailSignIn, passwordSignIn, sessions, sessionCookie, environmentBase, json, readBody } = deps;
 
   return async ({ req, res, method, path }) => {
+    if (method === "GET" && path === GOOGLE_START_PATH) {
+      if (hostedWorkspace) { json(res, 403, { error: "Sign in through the workspace portal." }); return true; }
+      if (cloudHome) { json(res, 403, { error: cloudPersonalRefusal, code: "cloud_personal" }); return true; }
+      const refusal = remoteAccessRefusal?.();
+      if (refusal) { json(res, 403, { error: refusal, code: "managed_policy" }); return true; }
+      const origin = (publicUrl?.() || requestOrigin(req))?.replace(/\/+$/, "");
+      const authorizeUrl = origin ? emailSignIn.googleAuthorizeUrl(`${origin}/pair`) : null;
+      if (!emailSignIn.googleEnabled() || !authorizeUrl) {
+        json(res, 404, { error: "Google sign-in is not configured on this server" });
+        return true;
+      }
+      res.writeHead(302, { location: authorizeUrl, "cache-control": "no-store", "referrer-policy": "no-referrer" });
+      res.end();
+      return true;
+    }
+
     if (method !== "POST") return false;
     const isPassword = path === PASSWORD_PATH;
     const isEmailStart = path === EMAIL_START_PATH;
@@ -77,6 +97,7 @@ export function createAccountAuthHandler(deps: AccountAuthDeps): (ctx: AccountAu
       const environment = environmentDescriptor({
         ...environmentBase(),
         emailSignIn: emailSignIn.enabled(),
+        googleSignIn: emailSignIn.googleEnabled(),
         passwordSignIn: true,
       });
       const secure = requestOrigin(req)?.startsWith("https://") === true;
@@ -123,6 +144,7 @@ export function createAccountAuthHandler(deps: AccountAuthDeps): (ctx: AccountAu
     const environment = environmentDescriptor({
       ...environmentBase(),
       emailSignIn: true,
+      googleSignIn: emailSignIn.googleEnabled(),
       passwordSignIn: passwordSignIn.enabled(),
     });
     const secure = requestOrigin(req)?.startsWith("https://") === true;

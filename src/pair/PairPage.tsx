@@ -3,6 +3,7 @@ import { APP_NAME } from "../../shared/brand.js";
 import { DesktopWorkspaceSwitcher } from "../components/DesktopWorkspaceSwitcher";
 
 import {
+  consumeOAuthDestination,
   defaultDeviceLabel,
   isConnected,
   newAttemptId,
@@ -11,6 +12,7 @@ import {
   reasonWorthShowing,
   signInWithPassword,
   startEmailSignIn,
+  startGoogleSignIn,
   takeSupabaseAccessTokenFromLocation,
   verifyEmailSignIn,
   verifyEmailToken,
@@ -28,9 +30,12 @@ export function pairsAutomatically(initialCode: string | null, desktop = typeof 
   return Boolean(initialCode) && desktop;
 }
 
-export function pairIntro({ mode, sent, email, cloudHome }: { mode: "password" | "email" | "code" | null; sent: boolean; email: string; cloudHome: boolean }): string {
+export function pairIntro({ mode, sent, email, cloudHome, googleSignIn }: { mode: "password" | "email" | "code" | null; sent: boolean; email: string; cloudHome: boolean; googleSignIn?: boolean }): string {
+  if (mode === "email" && sent) return `We emailed a sign-in link and code to ${email}. Click the link in the email or enter the code below.`;
+  if (googleSignIn && mode === "password") return "Continue with Google or enter the server password to sign in.";
+  if (googleSignIn && mode === "email") return "Continue with Google, or enter your email for a one-time code.";
   if (mode === "password") return "Enter the server password to sign in.";
-  if (mode === "email") return sent ? `We emailed a sign-in link and code to ${email}. Click the link in the email or enter the code below.` : "Enter your email and we will send you a sign-in link or one-time code.";
+  if (mode === "email") return "Enter your email and we will send you a sign-in link or one-time code.";
   if (cloudHome) return `To open the Cloud, choose Open the Cloud in the ${APP_NAME} app on your computer (Settings → ${APP_NAME} Cloud), or Use in your browser on your Plan page. Have a pairing code? Enter it below.`;
   return "Enter the pairing code shown on the server. Codes work once and expire after five minutes.";
 }
@@ -72,7 +77,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
         setOpening(true);
         void verifyEmailToken({ accessToken: callback.accessToken, label }).then((result) => {
           if (result.ok) {
-            location.replace(pairedDestination(location.search));
+            location.replace(consumeOAuthDestination() ?? pairedDestination(location.search));
             return;
           }
           setOpening(false);
@@ -95,6 +100,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
 
   const connected = isConnected(session);
   const emailOffered = environment?.capabilities.emailSignIn === true;
+  const googleOffered = environment?.capabilities.googleSignIn === true;
   const passwordOffered = environment?.capabilities.passwordSignIn === true;
   const cloudHome = environment?.capabilities.cloudHome === true;
 
@@ -156,7 +162,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
         <h1 className="text-[20px] font-semibold">{cloudHome ? "My Cloud" : `${mode === "email" || mode === "password" ? "Sign in to" : "Connect to"} ${environment?.label ?? `this ${APP_NAME}`}`}</h1>
         <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-secondary">
           {environment && !cloudHome ? `Version ${environment.version} on ${environment.platform}. ` : ""}
-          {pairIntro({ mode, sent, email, cloudHome })}
+          {pairIntro({ mode, sent, email, cloudHome, googleSignIn: googleOffered })}
         </p>
         {reasonWorthShowing(reason) && !connected ? <p className="mt-3 text-[13px] text-ink-secondary">{reasonWorthShowing(reason)}</p> : null}
         {error && cloudHome && initialCode ? <p className="mt-3 text-[13px] text-ink-secondary">This link has expired or was already used. In the {APP_NAME} app on your computer, open Settings → {APP_NAME} Cloud and choose Open the Cloud.</p> : null}
@@ -168,7 +174,34 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
               Open the app
             </a>
           </p>
-        ) : mode === "password" ? (
+        ) : (
+          <>
+            {googleOffered && mode !== "code" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    startGoogleSignIn(pairedDestination(location.search));
+                  }}
+                  className="mt-5 flex w-full items-center justify-center gap-2.5 rounded-md border border-hairline/60 bg-white px-4 py-2.5 text-[14px] font-medium text-[#1f1f1f] shadow-sm transition hover:bg-[#f8f9fa]"
+                >
+                  <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" aria-hidden="true">
+                    <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.46a5.52 5.52 0 0 1-2.4 3.62v3.01h3.88c2.27-2.09 3.55-5.17 3.55-8.66Z" />
+                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.91l-3.88-3.01c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.11A12 12 0 0 0 12 24Z" />
+                    <path fill="#FBBC05" d="M5.28 14.28A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.28V6.61H1.28a12 12 0 0 0 0 10.78l4-3.11Z" />
+                    <path fill="#EA4335" d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.11c.95-2.84 3.6-4.95 6.72-4.95Z" />
+                  </svg>
+                  Continue with Google
+                </button>
+                <div className="mt-5 flex items-center gap-3 text-[12px] text-ink-secondary">
+                  <span className="h-px flex-1 bg-hairline/40" />
+                  <span>or</span>
+                  <span className="h-px flex-1 bg-hairline/40" />
+                </div>
+              </>
+            ) : null}
+            {mode === "password" ? (
           <form onSubmit={submitPassword}>
             <label className={fieldLabel} htmlFor="signin-password">
               Password
@@ -293,6 +326,8 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
               </button>
             ) : null}
           </form>
+        )}
+        </>
         )}
       </div>
     </main>

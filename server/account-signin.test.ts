@@ -143,3 +143,30 @@ describe("password sign-in", () => {
     expect(on.verify("super-secret-password")).toEqual({ ok: true, scopes: ["admin", "client"] });
   });
 });
+
+describe("Supabase Google sign-in", () => {
+  it("builds a Supabase Google OAuth authorize URL when allow-listed and SUPABASE_URL is set", () => {
+    const enabled = createEmailSignIn({
+      allow: { admins: ["bhavyyaa106@gmail.com"], members: [] },
+      env: { SUPABASE_URL: "https://proj.supabase.co/" },
+    });
+    expect(enabled.googleEnabled()).toBe(true);
+    expect(enabled.googleAuthorizeUrl("https://mybot-2khy.onrender.com/pair")).toBe(
+      "https://proj.supabase.co/auth/v1/authorize?provider=google&redirect_to=https%3A%2F%2Fmybot-2khy.onrender.com%2Fpair",
+    );
+
+    const disabledByEmptyList = createEmailSignIn({
+      allow: { admins: [], members: [] },
+      env: { SUPABASE_URL: "https://proj.supabase.co" },
+    });
+    expect(disabledByEmptyList.googleEnabled()).toBe(false);
+    expect(disabledByEmptyList.googleAuthorizeUrl("https://mybot-2khy.onrender.com/pair")).toBeNull();
+
+    const disabledByFlag = createEmailSignIn({
+      allow: { admins: ["bhavyyaa106@gmail.com"], members: [] },
+      env: { SUPABASE_URL: "https://proj.supabase.co", OMB_GOOGLE_SIGNIN: "0" },
+    });
+    expect(disabledByFlag.googleEnabled()).toBe(false);
+    expect(disabledByFlag.googleAuthorizeUrl("https://mybot-2khy.onrender.com/pair")).toBeNull();
+  });
+});

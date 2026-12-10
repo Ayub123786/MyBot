@@ -28,6 +28,8 @@ services:
         value: mybot-deal-documents
       - key: OMB_PUBLIC_URL
         sync: false
+      - key: OMB_ENVIRONMENT_LABEL
+        value: MyBot
       - key: OMB_SIGNIN_EMAILS
         sync: false
       - key: OMB_SIGNIN_PASSWORD

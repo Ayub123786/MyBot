@@ -3,7 +3,7 @@ export interface EnvironmentDescriptor {
   label: string;
   platform: string;
   version: string;
-  capabilities: { remoteSessions: true; selfUpdate: "desktop-managed" | "operator"; emailSignIn?: boolean; passwordSignIn?: boolean; sharedComputers?: true; cloudHome?: true };
+  capabilities: { remoteSessions: true; selfUpdate: "desktop-managed" | "operator"; emailSignIn?: boolean; googleSignIn?: boolean; passwordSignIn?: boolean; sharedComputers?: true; cloudHome?: true };
 }
 
 /** A Team Cloud's session: the team and this person's role in it (owner, admin or member). */
@@ -80,17 +80,34 @@ export function takeBrowserSignInFromLocation(): string | null {
 export const BROWSER_SIGN_IN_FAILED = "This sign-in link has expired or was already used. On My Cloud, choose “Use in your browser” again.";
 
 export function takeSupabaseAccessTokenFromLocation(): { accessToken: string } | { error: string } | null {
-  if (typeof location === "undefined" || typeof location.hash !== "string" || !location.hash) return null;
-  const hash = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
-  if (!/(?:^|&)(?:access_token|error_description)=/.test(hash)) return null;
-  const params = new URLSearchParams(hash);
-  if (typeof history !== "undefined" && typeof history.replaceState === "function") {
-    history.replaceState(null, "", location.pathname + location.search);
+  if (typeof location === "undefined") return null;
+  const hash = typeof location.hash === "string" && location.hash ? (location.hash.startsWith("#") ? location.hash.slice(1) : location.hash) : "";
+  if (hash && /(?:^|&)(?:access_token|error_description|error)=/.test(hash)) {
+    const params = new URLSearchParams(hash);
+    if (typeof history !== "undefined" && typeof history.replaceState === "function") {
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+    const accessToken = params.get("access_token")?.trim();
+    if (accessToken) return { accessToken };
+    const error = params.get("error_description")?.trim() || params.get("error")?.trim();
+    if (error) return { error };
   }
-  const accessToken = params.get("access_token")?.trim();
-  if (accessToken) return { accessToken };
-  const error = params.get("error_description")?.trim() || params.get("error")?.trim();
-  return error ? { error } : null;
+  const search = typeof location.search === "string" && location.search ? location.search.slice(1) : "";
+  if (search && /(?:^|&)(?:error_description|error)=/.test(search)) {
+    const params = new URLSearchParams(search);
+    const error = params.get("error_description")?.trim() || params.get("error")?.trim();
+    if (error) {
+      params.delete("error");
+      params.delete("error_description");
+      params.delete("error_code");
+      const nextSearch = params.toString();
+      if (typeof history !== "undefined" && typeof history.replaceState === "function") {
+        history.replaceState(null, "", location.pathname + (nextSearch ? `?${nextSearch}` : "") + (typeof location.hash === "string" ? location.hash : ""));
+      }
+      return { error };
+    }
+  }
+  return null;
 }
 
 /** Never trusted on its own; the one-time code still goes to the address itself. */
@@ -187,6 +204,31 @@ export function verifyEmailToken(input: { accessToken: string; label: string }, 
 
 export function signInWithPassword(input: { password: string; label: string }, fetchImpl: typeof fetch = fetch): Promise<{ ok: true } | { ok: false; error: string }> {
   return postAuth("/api/auth/password", { password: input.password, label: input.label }, fetchImpl);
+}
+
+const OAUTH_NEXT_KEY = "omb.oauth.next";
+
+export function startGoogleSignIn(destination?: string): void {
+  try {
+    if (destination && destination !== "/" && typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem(OAUTH_NEXT_KEY, destination);
+    }
+  } catch {
+  }
+  if (typeof location !== "undefined" && typeof location.assign === "function") {
+    location.assign("/api/auth/google/start");
+  }
+}
+
+export function consumeOAuthDestination(): string | null {
+  try {
+    if (typeof sessionStorage === "undefined") return null;
+    const next = sessionStorage.getItem(OAUTH_NEXT_KEY);
+    if (next) sessionStorage.removeItem(OAUTH_NEXT_KEY);
+    return next && next.startsWith("/") ? next : null;
+  } catch {
+    return null;
+  }
 }
 
 export function reasonWorthShowing(reason: string | undefined): string | null {

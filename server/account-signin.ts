@@ -39,6 +39,8 @@ export type SignInFailure = { ok: false; status: number; error: string };
 
 export interface EmailSignIn {
   enabled(): boolean;
+  googleEnabled(): boolean;
+  googleAuthorizeUrl(redirectTo: string): string | null;
   start(email: string): Promise<{ ok: true } | SignInFailure>;
   verify(email: string, code: string): Promise<{ ok: true; email: string; userId: string; scopes: Scope[] } | SignInFailure>;
   verifyAccessToken(accessToken: string): Promise<{ ok: true; email: string; userId: string; scopes: Scope[] } | SignInFailure>;
@@ -88,8 +90,25 @@ export function createEmailSignIn(options: {
     throw new Error("set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, or OMB_CONTROL_PLANE_URL, to send sign-in codes");
   };
 
+  const resolvedSupabaseUrl = (): string | null => {
+    if (controlPlaneClient || resolveCompanionControlPlaneURL({ isPackaged: true, environment: env }) || env.OMB_CONTROL_PLANE_URL?.trim()) {
+      return null;
+    }
+    const raw = env.SUPABASE_URL?.trim().replace(/\/+$/, "");
+    if (!raw || !/^https?:\/\//i.test(raw)) return null;
+    return raw;
+  };
+
   return {
     enabled: () => signInEnabled(allow()),
+    googleEnabled: () => env.OMB_GOOGLE_SIGNIN !== "0" && signInEnabled(allow()) && Boolean(resolvedSupabaseUrl()),
+    googleAuthorizeUrl(redirectTo: string) {
+      if (env.OMB_GOOGLE_SIGNIN === "0" || !signInEnabled(allow())) return null;
+      const base = resolvedSupabaseUrl();
+      if (!base) return null;
+      const params = new URLSearchParams({ provider: "google", redirect_to: redirectTo });
+      return `${base}/auth/v1/authorize?${params.toString()}`;
+    },
     async start(rawEmail) {
       const email = normalizeAccountEmail(rawEmail);
       if (!email) return { ok: false, status: 400, error: "enter a valid email address" };
