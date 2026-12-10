@@ -26,7 +26,7 @@ const LINES: Record<string, number> = {
   "server/routines.ts": 1613,
   "src/components/ComputerPanel.tsx": 1835,
   "src/components/RoutineCalendarPage.tsx": 1750,
-  "server/config.ts": 1466,
+  "server/config.ts": 1463,
   "server/deals.ts": 1448,
   "src/components/ChatView.tsx": 1437,
   "server/routine-requests.ts": 1484,

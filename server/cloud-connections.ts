@@ -47,7 +47,7 @@ export interface ConnectionListing {
  * goes for "Claude (API key)" alone: there it never takes over Claude bots that sign in with a Claude account. */
 interface Provider { id: string; label: string; for: string[]; config(cfg: AppConfig): Partial<AppConfig> | null }
 
-const keyed = (name: "openai" | "openrouter" | "mistral" | "cerebras") => (cfg: AppConfig): Partial<AppConfig> | null => {
+const keyed = (name: "openai" | "openrouter" | "gemini" | "mistral" | "cerebras") => (cfg: AppConfig): Partial<AppConfig> | null => {
   const key = cfg[name]?.key;
   return key ? { [name]: { key } } : null;
 };
@@ -59,6 +59,7 @@ const keyedUrl = (name: "xai" | "groq" | "meta") => (cfg: AppConfig): Partial<Ap
 export const KEY_PROVIDERS: readonly Provider[] = [
   { id: "openai", label: "OpenAI", for: ["openai"], config: keyed("openai") },
   { id: "openrouter", label: "OpenRouter", for: ["openrouter"], config: keyed("openrouter") },
+  { id: "gemini", label: "Google Gemini", for: ["geminiApi"], config: keyed("gemini") },
   { id: "anthropic", label: "Anthropic", for: ["claudeApi"], config: (cfg) => cfg.anthropic?.key
     ? { anthropic: { key: cfg.anthropic.key, ...(cfg.anthropic.url ? { url: cfg.anthropic.url } : {}), everyClaudeBot: false } } : null },
   { id: "xai", label: "xAI", for: ["xaiApi"], config: keyedUrl("xai") },

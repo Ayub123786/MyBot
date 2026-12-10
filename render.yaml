@@ -34,3 +34,5 @@ services:
         sync: false
       - key: OMB_SIGNIN_PASSWORD
         sync: false
+      - key: OMB_GEMINI_API_KEY
+        sync: false

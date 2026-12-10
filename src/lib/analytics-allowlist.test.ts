@@ -75,7 +75,7 @@ describe("app, role and key lists", () => {
   it("names a provider for every Settings key row", () => {
     const rows = {
       composio: "composio", box: "boat", opencodeGo: "opencode_go", anthropic: "anthropic", openai: "openai",
-      openrouter: "openrouter", openaiCompat: "openai_compat", xai: "xai", mistral: "mistral", cerebras: "cerebras",
+      openrouter: "openrouter", openaiCompat: "openai_compat", gemini: "gemini", xai: "xai", mistral: "mistral", cerebras: "cerebras",
       groq: "groq", meta: "meta", treg: "treg",
     } satisfies Record<ConfigSection, string>;
     for (const [section, provider] of Object.entries(rows)) {

@@ -917,7 +917,7 @@ describe("default fleet", () => {
     expect(map.grokOwn.environment).toEqual({ XAI_API_KEY: "xai-own" });
   });
 
-  it.each(["openai", "openrouter", "xaiApi", "claudeApi"])("preserves a custom driver's own routing when its id is %s", (id) => {
+  it.each(["openai", "openrouter", "geminiApi", "xaiApi", "claudeApi"])("preserves a custom driver's own routing when its id is %s", (id) => {
     const map = instanceConfigs({
       mistral: { key: "mistral-WORKSPACE" },
       instances: {
@@ -932,8 +932,9 @@ describe("default fleet", () => {
   it.each([
     ["openai", "OMB_OPENAI_API_KEY", "https://api.openai.com/v1"],
     ["openrouter", "OMB_OPENROUTER_API_KEY", "https://openrouter.ai/api/v1"],
+    ["geminiApi", "OMB_GEMINI_API_KEY", "https://generativelanguage.googleapis.com/v1beta/openai"],
   ])("respects same-driver endpoint and credential overrides for %s", (id, keyEnv, defaultUrl) => {
-    const workspace = { openai: { key: "openai-WORKSPACE" }, openrouter: { key: "openrouter-WORKSPACE" } };
+    const workspace = { openai: { key: "openai-WORKSPACE" }, openrouter: { key: "openrouter-WORKSPACE" }, gemini: { key: "gemini-WORKSPACE" } };
     for (const config of [
       { url: "https://third-party.example.test/v1" },
       { key: "instance-own" },
@@ -953,7 +954,8 @@ describe("default fleet", () => {
       openaiCompat: { key: "compat-WORKSPACE", url: "https://workspace-router.example.test/v1" },
       instances: { [id]: { driver: "openai-compat", config: { url: `${defaultUrl}/`, apiKeyEnv: keyEnv } } },
     });
-    expect(inherited[id].environment).toEqual({ [keyEnv]: workspace[id as "openai" | "openrouter"].key });
+    const expected = id === "geminiApi" ? workspace.gemini.key : workspace[id as "openai" | "openrouter"].key;
+    expect(inherited[id].environment).toEqual({ [keyEnv]: expected });
   });
 
   it("respects same-driver routing overrides for the Claude and xAI API instances", () => {

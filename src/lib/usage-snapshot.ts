@@ -49,6 +49,7 @@ function keyProviders(config: ConfigStatus): KeyProvider[] {
     [config.openai?.configured, "openai"],
     [config.openrouter?.configured, "openrouter"],
     [config.openaiCompat?.configured, "openai_compat"],
+    [config.gemini?.configured, "gemini"],
     [config.xai?.configured, "xai"],
     [config.mistral?.configured, "mistral"],
     [config.cerebras?.configured, "cerebras"],

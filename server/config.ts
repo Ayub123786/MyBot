@@ -346,7 +346,7 @@ const appConfigSchema = z.object({
   /** OpenAI API key for the `openai` instance only; Codex keeps its own login. */
   openai: z.object({ key: optionalText }).optional(),
   /** OpenRouter key, for the `openrouter` instance only. */
-  openrouter: z.object({ key: optionalText }).optional(),
+  openrouter: z.object({ key: optionalText }).optional(), gemini: z.object({ key: optionalText }).optional(),
   /** Workspace monthly spend limit; enforced only with the `budgets` entitlement. */
   budgets: z
     .object({
@@ -496,7 +496,7 @@ export interface AppConfig extends HelperConfig {
   /** `everyClaudeBot`: the key runs every Claude bot instead of its login; unset means true. */
   anthropic?: { key?: string; url?: string; everyClaudeBot?: boolean };
   openai?: { key?: string };
-  openrouter?: { key?: string };
+  openrouter?: { key?: string }; gemini?: { key?: string };
   budgets?: { monthlyUsd?: number; warnAtPercent?: number };
   decisions?: { retentionDays?: number };
   loopGuard?: LoopGuardConfig;
@@ -829,6 +829,8 @@ export function loadConfig(): AppConfig {
   if (process.env.OMB_OPENAI_API_KEY !== undefined) cfg.openai.key = process.env.OMB_OPENAI_API_KEY;
   cfg.openrouter = { ...cfg.openrouter };
   if (process.env.OMB_OPENROUTER_API_KEY !== undefined) cfg.openrouter.key = process.env.OMB_OPENROUTER_API_KEY;
+  cfg.gemini = { ...cfg.gemini };
+  if (process.env.OMB_GEMINI_API_KEY !== undefined) cfg.gemini.key = process.env.OMB_GEMINI_API_KEY;
   cfg.openaiCompat = { ...cfg.openaiCompat };
   if (process.env.OPENAI_COMPAT_API_KEY !== undefined) cfg.openaiCompat.key = process.env.OPENAI_COMPAT_API_KEY;
   if (process.env.OPENAI_COMPAT_URL !== undefined) cfg.openaiCompat.url = process.env.OPENAI_COMPAT_URL;
@@ -890,7 +892,7 @@ export function syncCredentialEnv(patch: Partial<Omit<AppConfig, "threads" | "ne
     [patch.anthropic?.key, "OMB_ANTHROPIC_API_KEY"],
     [patch.openaiCompat?.key, "OPENAI_COMPAT_API_KEY"],
     [patch.openai?.key, "OMB_OPENAI_API_KEY"],
-    [patch.openrouter?.key, "OMB_OPENROUTER_API_KEY"],
+    [patch.openrouter?.key, "OMB_OPENROUTER_API_KEY"], [patch.gemini?.key, "OMB_GEMINI_API_KEY"],
     [patch.composio?.apiKey, "COMPOSIO_API_KEY"],
     [patch.box?.token, "BOX_TOKEN"],
     [patch.opencodeGo?.apiKey, "OPENCODE_API_KEY"],
@@ -1078,7 +1080,7 @@ export function saveConfig(
   const before = configSaveListeners.size ? structuredClone(disk) : disk;
   const storedProfiles = storedBrowserProfilesSchema.safeParse(disk.browserProfiles);
   if (storedProfiles.success) disk.browserProfiles = storedProfiles.data;
-  for (const key of ["xai", "anthropic", "mistral", "cerebras", "treg", "groq", "meta", "openai", "openrouter", "openaiCompat", "composio", "box", "opencodeGo", "tts", "decider", "imageGen", "live", "profile", "rooms", "mcp", "threads", "context", "memory", "localVm", "features", "budgets", "billing", "decisions", "loopGuard", "onboarding", "browserEngine", "newBots", "safetyFloor"] as const) {
+  for (const key of ["xai", "anthropic", "mistral", "cerebras", "treg", "groq", "meta", "openai", "openrouter", "gemini", "openaiCompat", "composio", "box", "opencodeGo", "tts", "decider", "imageGen", "live", "profile", "rooms", "mcp", "threads", "context", "memory", "localVm", "features", "budgets", "billing", "decisions", "loopGuard", "onboarding", "browserEngine", "newBots", "safetyFloor"] as const) {
     const section = checkedPatch[key];
     if (!section) continue;
     const current = jsonObjectSchema.safeParse(disk[key]);
@@ -1292,15 +1294,12 @@ function injectedEnvironment(cfg: AppConfig, instanceId: string, driver: string)
   if (driver === "meta" && cfg.meta?.key) environment.set("META_API_KEY", cfg.meta.key);
   if (driver === "grok" && cfg.xai?.key) environment.set("XAI_API_KEY", cfg.xai.key);
   if (driver === "claudeAgent") for (const [name, value] of Object.entries(anthropicKeyEnv(cfg.anthropic, instanceId === CLAUDE_API_INSTANCE))) environment.set(name, value);
-  if (driver === "openai-compat" && instanceId === OPENAI_API_INSTANCE) {
-    if (cfg.openai?.key) environment.set("OMB_OPENAI_API_KEY", cfg.openai.key);
-  } else if (driver === "openai-compat" && instanceId === OPENROUTER_API_INSTANCE) {
-    if (cfg.openrouter?.key) environment.set("OMB_OPENROUTER_API_KEY", cfg.openrouter.key);
-  } else {
-    if (driver === "openai-compat" && cfg.openaiCompat?.key)
-      environment.set("OPENAI_COMPAT_API_KEY", cfg.openaiCompat.key);
-    if (driver === "openai-compat" && cfg.openaiCompat?.url)
-      environment.set("OPENAI_COMPAT_URL", cfg.openaiCompat.url);
+  if (driver === "openai-compat" && instanceId === OPENAI_API_INSTANCE) { if (cfg.openai?.key) environment.set("OMB_OPENAI_API_KEY", cfg.openai.key); }
+  else if (driver === "openai-compat" && instanceId === OPENROUTER_API_INSTANCE) { if (cfg.openrouter?.key) environment.set("OMB_OPENROUTER_API_KEY", cfg.openrouter.key); }
+  else if (driver === "openai-compat" && instanceId === GEMINI_API_INSTANCE) { if (cfg.gemini?.key) environment.set("OMB_GEMINI_API_KEY", cfg.gemini.key); }
+  else {
+    if (driver === "openai-compat" && cfg.openaiCompat?.key) environment.set("OPENAI_COMPAT_API_KEY", cfg.openaiCompat.key);
+    if (driver === "openai-compat" && cfg.openaiCompat?.url) environment.set("OPENAI_COMPAT_URL", cfg.openaiCompat.url);
   }
   if (driver === "opencodeGo") {
     for (const [name, key] of Object.entries(openCodeProviderKeys(cfg))) environment.set(name, key);
@@ -1311,6 +1310,7 @@ function injectedEnvironment(cfg: AppConfig, instanceId: string, driver: string)
 
 export const OPENAI_API_INSTANCE = "openai";
 export const OPENROUTER_API_INSTANCE = "openrouter";
+export const GEMINI_API_INSTANCE = "geminiApi";
 export const XAI_API_INSTANCE = "xaiApi";
 export const CLAUDE_API_INSTANCE = "claudeApi";
 const API_KEY_FLEET: InstanceConfigMap = {
@@ -1327,6 +1327,7 @@ const API_KEY_FLEET: InstanceConfigMap = {
     driver: "openai-compat", displayName: "OpenRouter", access: "api", icon: { kind: "preset", preset: "openrouter" },
     config: { url: "https://openrouter.ai/api/v1", apiKeyEnv: "OMB_OPENROUTER_API_KEY" },
   },
+  [GEMINI_API_INSTANCE]: { driver: "openai-compat", displayName: "Google Gemini", access: "api", icon: { kind: "preset", preset: "google" }, config: { url: "https://generativelanguage.googleapis.com/v1beta/openai", apiKeyEnv: "OMB_GEMINI_API_KEY", catalog: "gemini" } },
 };
 
 export function instanceConfigs(cfg: AppConfig): InstanceConfigMap {
@@ -1407,13 +1408,9 @@ export function instanceConfigs(cfg: AppConfig): InstanceConfigMap {
       for (const [key, value] of injectedEnvironment(cfg, id, entry.driver)) environment[key] = value;
     }
     entry.environment = environment;
-    if (entry.driver === "groq" && cfg.groq?.url && !ownsRouting) {
-      entry.config = { ...entry.config as object, url: cfg.groq.url };
-    }
-    if (entry.driver === "meta" && cfg.meta?.url && !ownsRouting) {
-      entry.config = { ...entry.config as object, url: cfg.meta.url };
-    }
-    if (entry.driver === "openai-compat" && cfg.openaiCompat && id !== OPENAI_API_INSTANCE && id !== OPENROUTER_API_INSTANCE) {
+    if (entry.driver === "groq" && cfg.groq?.url && !ownsRouting) entry.config = { ...entry.config as object, url: cfg.groq.url };
+    if (entry.driver === "meta" && cfg.meta?.url && !ownsRouting) entry.config = { ...entry.config as object, url: cfg.meta.url };
+    if (entry.driver === "openai-compat" && cfg.openaiCompat && id !== OPENAI_API_INSTANCE && id !== OPENROUTER_API_INSTANCE && id !== GEMINI_API_INSTANCE) {
       const defaults: Record<string, string> = {};
       if (cfg.openaiCompat.url) defaults.url = cfg.openaiCompat.url;
       if (cfg.openaiCompat.model) defaults.model = cfg.openaiCompat.model;

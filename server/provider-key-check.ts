@@ -1,18 +1,19 @@
 // OpenRouter's catalog is public, so /key proves the key there; elsewhere /models proves only catalog access. Keys go only over TLS (or loopback).
-export type ProviderKeyKind = "anthropic" | "openai" | "openrouter" | "openaiCompat" | "xai" | "mistral" | "cerebras" | "groq" | "meta";
+export type ProviderKeyKind = "anthropic" | "openai" | "openrouter" | "openaiCompat" | "gemini" | "xai" | "mistral" | "cerebras" | "groq" | "meta";
 
 export type ProviderKeyVerdict =
   /** `freeTier`: OpenRouter's /key says the account never bought credit, so paid models refuse it. */
   | { ok: true; check: "authentication" | "models"; models: string[]; freeTier?: boolean }
   | { ok: false; reason: "rejected" | "unreachable" | "unexpected"; status?: number };
 
-export const PROVIDER_KEY_KINDS: readonly ProviderKeyKind[] = ["anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "cerebras", "groq", "meta"];
+export const PROVIDER_KEY_KINDS: readonly ProviderKeyKind[] = ["anthropic", "openai", "openrouter", "openaiCompat", "gemini", "xai", "mistral", "cerebras", "groq", "meta"];
 
 const DEFAULT_URLS: Record<ProviderKeyKind, string> = {
   anthropic: "https://api.anthropic.com",
   openai: "https://api.openai.com/v1",
   openrouter: "https://openrouter.ai/api/v1",
   openaiCompat: "https://openrouter.ai/api/v1",
+  gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
   xai: "https://api.x.ai/v1",
   mistral: "https://api.mistral.ai/v1",
   cerebras: "https://api.cerebras.ai/v1",
@@ -79,7 +80,13 @@ export async function checkProviderKey(
     // Never follow a redirect: the key must not be replayed to whichever host the front door points at.
     const response = await fetchImpl(url, { headers, signal: controller.signal, redirect: "manual" });
     if (response.status === 401 || response.status === 403) return { ok: false, reason: "rejected", status: response.status };
-    if (!response.ok) return { ok: false, reason: "unexpected", status: response.status };
+    if (!response.ok) {
+      if (input.provider === "gemini" && response.status === 400) {
+        const errText = await response.text().catch(() => "");
+        if (/api[_\s]*key.*invalid|invalid.*api[_\s]*key/i.test(errText)) return { ok: false, reason: "rejected", status: response.status };
+      }
+      return { ok: false, reason: "unexpected", status: response.status };
+    }
     const body: unknown = await response.json().catch(() => null);
     if (!body || typeof body !== "object") return { ok: false, reason: "unexpected", status: response.status };
     if (authenticate) {

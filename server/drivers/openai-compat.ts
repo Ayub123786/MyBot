@@ -26,7 +26,7 @@ const DEFAULT_MODELS: ModelCatalog = {
 const DEFAULT_KEY_ENV = "OPENAI_COMPAT_API_KEY";
 /** A provider's own key: such an instance never falls back to the workspace OpenAI-compatible key, URL,
  * model or routing. */
-const OWN_KEY_ENVS = new Set(["OMB_OPENAI_API_KEY", "OMB_OPENROUTER_API_KEY"]);
+const OWN_KEY_ENVS = new Set(["OMB_OPENAI_API_KEY", "OMB_OPENROUTER_API_KEY", "OMB_GEMINI_API_KEY"]);
 
 const OPENAI_MODELS: ModelCatalog = {
   default: "gpt-5",
@@ -36,17 +36,34 @@ const OPENAI_MODELS: ModelCatalog = {
   ],
 };
 
+const GEMINI_MODELS: ModelCatalog = {
+  default: "gemini-2.5-flash",
+  options: [
+    { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
+    { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
+    { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite" },
+    { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash" },
+  ],
+};
+
 /** OpenAI's /models also lists embeddings, speech, images, moderation and Responses-only models. */
 export function isOpenAIChatModel(id: string): boolean {
   if (!/^(gpt-|chatgpt-|o\d)/i.test(id)) return false;
   return !/(audio|realtime|tts|transcribe|search|image|embedding|moderation|instruct|codex|computer-use|deep-research|-pro\b)/i.test(id);
 }
 
+/** Google Gemini's OpenAI-compatible /models includes embeddings, Imagen, Veo, and audio-only models. */
+export function isGeminiChatModel(id: string): boolean {
+  const clean = id.replace(/^models\//, "");
+  if (!/^gemini-/i.test(clean)) return false;
+  return !/(embedding|imagen|veo|aqa|tts|native-audio|robotics|computer-use)/i.test(clean);
+}
+
 export interface OpenAICompatConfig {
   tools?: boolean;
   url: string;
   apiKeyEnv: string;
-  catalog?: "openai";
+  catalog?: "openai" | "gemini";
   key?: string;
   model?: string;
   provider?: string;
@@ -67,7 +84,7 @@ function decodeConfig(raw: unknown): OpenAICompatConfig {
   if (config.tools !== undefined && typeof config.tools !== "boolean") throw new Error("tools must be a boolean");
   if (config.managedModels !== undefined && (!Array.isArray(config.managedModels) || !config.managedModels.length || config.managedModels.some(model => typeof model !== "string" || !model.trim()))) throw new Error("Invalid managed models.");
   const ownKey = typeof config.apiKeyEnv === "string" && OWN_KEY_ENVS.has(config.apiKeyEnv);
-  if (config.catalog !== undefined && config.catalog !== "openai") throw new Error("catalog must be \"openai\"");
+  if (config.catalog !== undefined && config.catalog !== "openai" && config.catalog !== "gemini") throw new Error("catalog must be \"openai\" or \"gemini\"");
   const envUrl = ownKey ? undefined : process.env.OPENAI_COMPAT_URL;
   return {
     ...(config.tools !== undefined ? { tools: config.tools as boolean } : {}),
@@ -77,7 +94,7 @@ function decodeConfig(raw: unknown): OpenAICompatConfig {
     apiKeyEnv: typeof config.apiKeyEnv === "string" && config.apiKeyEnv
       ? config.apiKeyEnv
       : DEFAULT_KEY_ENV,
-    ...(config.catalog === "openai" ? { catalog: "openai" as const } : {}),
+    ...(config.catalog === "openai" || config.catalog === "gemini" ? { catalog: config.catalog } : {}),
     key: typeof config.key === "string" && config.key ? config.key : undefined,
     model: typeof config.model === "string" && config.model
       ? config.model
@@ -119,7 +136,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
     const missingKey = !ownKeyVariable || OWN_KEY_ENVS.has(config.apiKeyEnv)
       ? "No API key — open Settings → API keys."
       : `no API key — set ${config.apiKeyEnv} or add it to the instance config`;
-    const seeded = config.catalog === "openai" ? OPENAI_MODELS : DEFAULT_MODELS;
+    const seeded = config.catalog === "openai" ? OPENAI_MODELS : config.catalog === "gemini" ? GEMINI_MODELS : DEFAULT_MODELS;
     let catalog: ModelCatalog = config.managedModels
       ? { default: config.managedModels[0], options: config.managedModels.map(id => ({ id, label: id })) }
       : config.model
@@ -142,7 +159,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           signal: AbortSignal.timeout(8_000),
         });
         if (!response.ok) return;
-        type Row = OpenRouterModelRow & { name?: unknown; created?: unknown };
+        type Row = OpenRouterModelRow & { name?: unknown; display_name?: unknown; created?: unknown };
         const json = await response.json() as { data?: Row[] } | Row[];
         let rows = Array.isArray(json) ? json : Array.isArray(json.data) ? json.data : [];
         // OpenAI lists its catalog unordered and mixed with non-chat models.
@@ -150,6 +167,12 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           rows = rows
             .filter((row) => typeof row.id === "string" && isOpenAIChatModel(row.id))
             .sort((a, b) => (typeof b.created === "number" ? b.created : 0) - (typeof a.created === "number" ? a.created : 0));
+        } else if (config.catalog === "gemini") {
+          rows = rows.flatMap((row) =>
+            typeof row.id === "string" && isGeminiChatModel(row.id)
+              ? [{ ...row, id: row.id.replace(/^models\//, "") }]
+              : [],
+          );
         }
         const seen = new Set<string>();
         const options: ModelCatalog["options"] = [];
@@ -157,11 +180,12 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
           const id = typeof row.id === "string" ? row.id : "";
           if (!id || seen.has(id)) continue;
           seen.add(id);
-          const label = typeof row.name === "string" && row.name.trim() ? row.name : id;
+          const rawLabel = typeof row.display_name === "string" && row.display_name.trim() ? row.display_name : row.name;
+          const label = typeof rawLabel === "string" && rawLabel.trim() ? rawLabel : id;
           options.push({
             id,
             label: openRouter ? freeLabel(label, row) : label,
-            ...(config.catalog === "openai" ? {} : { custom: true }),
+            ...(config.catalog ? {} : { custom: true }),
           });
         }
         if (!options.length) return;

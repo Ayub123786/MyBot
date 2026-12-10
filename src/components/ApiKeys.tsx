@@ -9,8 +9,8 @@ import type { LocaleKey } from "@/locales";
 import { SECTION_PROVIDER, type KeyResult, type KeyVia } from "@/lib/analytics-allowlist";
 import { keyRemoved, keySaved, keySaveFailure, keyTestResult, savedKeyResult } from "@/lib/product-events";
 
-export type ConfigSection = "composio" | "box" | "opencodeGo" | "anthropic" | "openai" | "openrouter" | "openaiCompat" | "xai" | "mistral" | "cerebras" | "groq" | "meta" | "treg";
-export type TestableProvider = "anthropic" | "openai" | "openrouter" | "openaiCompat" | "xai" | "mistral" | "cerebras" | "groq" | "meta" | "treg";
+export type ConfigSection = "composio" | "box" | "opencodeGo" | "anthropic" | "openai" | "openrouter" | "openaiCompat" | "gemini" | "xai" | "mistral" | "cerebras" | "groq" | "meta" | "treg";
+export type TestableProvider = "anthropic" | "openai" | "openrouter" | "openaiCompat" | "gemini" | "xai" | "mistral" | "cerebras" | "groq" | "meta" | "treg";
 
 const SECTIONS: Record<
   ConfigSection,
@@ -38,6 +38,7 @@ const SECTIONS: Record<
   },
   openai: { body: (v) => ({ openai: { key: v } }), flag: (c) => c.openai?.configured ?? false },
   openrouter: { body: (v) => ({ openrouter: { key: v } }), flag: (c) => c.openrouter?.configured ?? false },
+  gemini: { body: (v) => ({ gemini: { key: v } }), flag: (c) => c.gemini?.configured ?? false },
   openaiCompat: { body: (v) => ({ openaiCompat: { key: v } }), flag: (c) => c.openaiCompat?.configured ?? false },
   mistral: { body: (v) => ({ mistral: { key: v } }), flag: (c) => c.mistral?.configured ?? false },
   cerebras: { body: (v) => ({ cerebras: { key: v } }), flag: (c) => c.cerebras?.configured ?? false },
@@ -125,6 +126,14 @@ const CREDENTIALS: Record<
     descriptionKey: "keys.openrouter.desc",
     href: "https://openrouter.ai/keys",
     linkLabelKey: "keys.openrouter.link",
+    optional: true,
+  },
+  gemini: {
+    labelKey: "keys.gemini.label",
+    placeholder: "AIza…",
+    descriptionKey: "keys.gemini.desc",
+    href: "https://aistudio.google.com/app/apikey",
+    linkLabelKey: "keys.gemini.link",
     optional: true,
   },
   openaiCompat: {

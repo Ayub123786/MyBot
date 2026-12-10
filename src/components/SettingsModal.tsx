@@ -731,6 +731,7 @@ export function SettingsModal() {
               <ApiKeyRow section="openai" testProvider="openai" />
               <ApiKeyRow section="anthropic" testProvider="anthropic" />
               <AnthropicEveryClaudeBot />
+              <ApiKeyRow section="gemini" testProvider="gemini" />
               <ApiKeyRow section="xai" testProvider="xai" />
               <ApiKeyRow section="openrouter" testProvider="openrouter" />
               <ApiKeyRow section="mistral" testProvider="mistral" />

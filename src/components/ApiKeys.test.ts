@@ -45,6 +45,10 @@ describe("provider key rows", () => {
     expect(compat).toContain("Paste the server&#x27;s API key");
     expect(render(createElement(ApiKeyRow, { section: "openai", testProvider: "openai" }))).toContain("OpenAI API key");
     expect(render(createElement(ApiKeyRow, { section: "openrouter", testProvider: "openrouter" }))).toContain("sk-or-v1-…");
+    const gemini = render(createElement(ApiKeyRow, { section: "gemini", testProvider: "gemini" }));
+    expect(gemini).toContain("Google Gemini API key");
+    expect(gemini).toContain("AIza…");
+    expect(gemini).toContain('type="password"');
 
     expect(render(createElement(ApiKeyRow, { section: "xai", testProvider: "xai" }))).toContain("xAI API key");
     const groq = render(createElement(ApiKeyRow, { section: "groq", testProvider: "groq" }));
