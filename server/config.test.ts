@@ -2217,3 +2217,26 @@ describe("X research's included relay token", () => {
     expect(WORKSPACE_CREDENTIAL_ENV).toContain("OMB_TREG_KEY");
   });
 });
+
+describe("sign-in allow-list env merge", () => {
+  it("merges OMB_SIGNIN_EMAILS with emails added via config.json instead of overwriting them", () => {
+    const path = join(DATA_DIR, "config.json");
+    mkdirSync(DATA_DIR, { recursive: true });
+    const prevAdmins = process.env.OMB_SIGNIN_EMAILS;
+    const prevMembers = process.env.OMB_SIGNIN_MEMBER_EMAILS;
+    try {
+      saveConfig({ signIn: { admins: ["ayub@morsebridge.com"], members: ["teammate@morsebridge.com"] } });
+      process.env.OMB_SIGNIN_EMAILS = "bhavyyaa106@gmail.com";
+      process.env.OMB_SIGNIN_MEMBER_EMAILS = "member@morsebridge.com";
+      const loaded = loadConfig();
+      expect(loaded.signIn?.admins).toEqual(["ayub@morsebridge.com", "bhavyyaa106@gmail.com"]);
+      expect(loaded.signIn?.members).toEqual(["teammate@morsebridge.com", "member@morsebridge.com"]);
+    } finally {
+      if (prevAdmins === undefined) delete process.env.OMB_SIGNIN_EMAILS;
+      else process.env.OMB_SIGNIN_EMAILS = prevAdmins;
+      if (prevMembers === undefined) delete process.env.OMB_SIGNIN_MEMBER_EMAILS;
+      else process.env.OMB_SIGNIN_MEMBER_EMAILS = prevMembers;
+      rmSync(path, { force: true });
+    }
+  });
+});
