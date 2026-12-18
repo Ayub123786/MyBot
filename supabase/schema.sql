@@ -92,3 +92,7 @@ ALTER TABLE mybot_thread_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mybot_deals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mybot_deal_documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mybot_audit_logs ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE mybot_bots, mybot_groups, mybot_messages, mybot_thread_state, mybot_deals, mybot_deal_documents, mybot_audit_logs FROM anon, authenticated;
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON TABLE mybot_bots, mybot_groups, mybot_messages, mybot_thread_state, mybot_deals, mybot_deal_documents, mybot_audit_logs TO service_role;

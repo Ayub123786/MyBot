@@ -196,6 +196,8 @@ describe("Supabase persistence adapter", () => {
     ]) {
       expect(SUPABASE_SCHEMA_SQL).toContain(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;`);
     }
+    expect(SUPABASE_SCHEMA_SQL).toContain("GRANT ALL PRIVILEGES ON TABLE");
+    expect(SUPABASE_SCHEMA_SQL).toContain("TO service_role;");
   });
 
   it("hydrates and syncs system state (environment-id, sessions.json, config.json) across restarts", async () => {

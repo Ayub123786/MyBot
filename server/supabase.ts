@@ -96,6 +96,10 @@ ALTER TABLE mybot_thread_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mybot_deals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mybot_deal_documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mybot_audit_logs ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE mybot_bots, mybot_groups, mybot_messages, mybot_thread_state, mybot_deals, mybot_deal_documents, mybot_audit_logs FROM anon, authenticated;
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON TABLE mybot_bots, mybot_groups, mybot_messages, mybot_thread_state, mybot_deals, mybot_deal_documents, mybot_audit_logs TO service_role;
 `;
 
 function scrubPostgresUrlCredentials(text: string): string {
@@ -651,6 +655,9 @@ export async function initSupabasePersistence(options: SupabaseInitOptions): Pro
   });
 
   try {
+    statusState.bucketReady = await ensureStorageBucket(client, bucket, options.log);
+    const systemRestored = statusState.bucketReady ? await hydrateSystemFiles(client, options.dataDir, bucket) : 0;
+
     const probe = await client.from("mybot_deals").select("id").limit(1);
     if (probe.error) {
       throw new Error(probe.error.message);
@@ -658,8 +665,6 @@ export async function initSupabasePersistence(options: SupabaseInitOptions): Pro
     tablesReady = true;
     statusState.tablesReady = true;
     statusState.connected = true;
-    statusState.bucketReady = await ensureStorageBucket(client, bucket, options.log);
-    const systemRestored = statusState.bucketReady ? await hydrateSystemFiles(client, options.dataDir, bucket) : 0;
 
     const [{ bots, groups }, messages, deals, auditLogs] = await Promise.all([
       hydrateBotsAndGroups(client, options.dataDir),
@@ -678,7 +683,7 @@ export async function initSupabasePersistence(options: SupabaseInitOptions): Pro
     statusState.connected = false;
     statusState.tablesReady = tablesReady;
     statusState.lastError = message;
-    activeClient = null;
+    activeClient = statusState.bucketReady ? client : null;
     options.log?.(
       `[supabase] initialization warning (falling back to local storage): ${message}. Ensure supabase/schema.sql has been applied or provide DATABASE_URL.`,
     );
