@@ -260,4 +260,15 @@ describe("Supabase persistence adapter", () => {
     expect(uploaded.get("_system/sessions.json")).toBe(savedSessions);
     expect(uploaded.get("_system/config.json")).toBe(savedConfig);
   });
+
+  it("refuses to touch live Supabase when initialized for a temp test directory without allowInTest", async () => {
+    dataDir = mkdtempSync(join(tmpdir(), "omb-supabase-guard-"));
+    const status = await initSupabasePersistence({
+      dataDir,
+      env: { SUPABASE_URL: "https://example.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-key" },
+    });
+    expect(status.configured).toBe(false);
+    expect(status.connected).toBe(false);
+    expect(isSupabaseEnabled()).toBe(false);
+  });
 });

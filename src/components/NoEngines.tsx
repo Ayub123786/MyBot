@@ -104,7 +104,7 @@ export function NoEngines() {
           </details>
         </div>
 
-        {(subscription.length > 0 || custom.length > 0) && (
+        {Boolean(window.ogb?.workspaces) && (subscription.length > 0 || custom.length > 0) && (
           <details className="mt-4 rounded-2xl border border-hairline/40 bg-card px-4 py-3">
             <summary className="cursor-pointer text-[13px] font-medium text-ink-secondary hover:text-ink">
               Or connect a local CLI installed on this computer

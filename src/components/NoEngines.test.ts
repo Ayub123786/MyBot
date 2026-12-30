@@ -45,6 +45,8 @@ describe("NoEngines direct API key onboarding", () => {
     expect(html).toContain("Add an AI API key to get started");
     expect(html).toContain("MyBot");
     expect(html).not.toContain("OpenMausBot");
+    expect(html).not.toContain("Install a model provider");
+    expect(html).not.toContain("Or connect a local CLI installed on this computer");
     expect(html).toContain("bhavyyaa106@gmail.com");
     expect(html).toContain('data-api-key-row="gemini"');
     expect(html).toContain('data-api-key-row="openai"');

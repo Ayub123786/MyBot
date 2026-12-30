@@ -1,8 +1,8 @@
 // Import first: it reads a Cloud home's secrets off the launcher's pipe before any module can start a process.
 import { BOOT_CLOUD_SECRETS } from "./cloud-secrets-boot.ts";
-try {
-  process.loadEnvFile();
-} catch {}
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
+if (!process.env.VITEST && process.env.NODE_ENV !== "test" && !process.env.FAKE_CLAUDE_MODE && !process.env.OMB_DISABLE_ENV_FILE && ![process.env.OMB_DATA_DIR, process.env.OMB_STATIC_DIR, process.env.HOME, process.env.USERPROFILE].some((d) => d && resolve(d).toLowerCase().startsWith(resolve(tmpdir()).toLowerCase()))) { try { process.loadEnvFile(); } catch {} }
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";

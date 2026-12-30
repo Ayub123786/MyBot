@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Pool } from "pg";
 import type { RouteHandler } from "./routes/table.ts";
@@ -620,7 +621,8 @@ async function hydrateAuditLogs(client: SupabaseClient, dataDir: string): Promis
 
 export async function initSupabasePersistence(options: SupabaseInitOptions): Promise<SupabaseStatus> {
   const env = options.env ?? process.env;
-  if ((!options.allowInTest && env.VITEST) || env.OMB_TEST_SEALED_PATH) {
+  const inTempDir = resolve(options.dataDir).toLowerCase().startsWith(resolve(tmpdir()).toLowerCase());
+  if ((!options.allowInTest && (env.VITEST || env.FAKE_CLAUDE_MODE || (!options.client && inTempDir))) || env.OMB_TEST_SEALED_PATH) {
     return getSupabaseStatus();
   }
 
