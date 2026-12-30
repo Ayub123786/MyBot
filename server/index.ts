@@ -478,7 +478,7 @@ import type { WebhookTrigger } from "../shared/webhooks.ts";
 import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { AGENTS_PROXY_ENV, agentsProxyLaunch, agentsToolBridgeEnv, applyAgentsBridge, bridgedToolTitle, turnEngine } from "./agents-bridge-switch.ts";
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
-import { createDatabaseRoutes, flushSupabaseSync, initSupabasePersistence, queueSupabaseConfigSync, queueSupabaseEnvironmentIdSync, queueSupabaseUserKeysSync } from "./supabase.ts"; import { UserKeyStore, userKeyOwnerFromSender } from "./user-keys.ts"; import { createUserKeyRoutes } from "./routes/user-keys.ts";
+import { createDatabaseRoutes, flushSupabaseSync, initSupabasePersistence, queueSupabaseConfigSync, queueSupabaseEnvironmentIdSync, queueSupabaseUserKeysSync } from "./supabase.ts"; import { UserKeyStore } from "./user-keys.ts"; import { createUserKeyRoutes } from "./routes/user-keys.ts";
 import { loadBundledSkills, loadUserSkills, mergeSkills, renderSkillInstructions, selectBundledSkills, skillsLibraryEnabled, readSkillLibraryIndex } from "./skill-library.ts";
 import { runSkillsLibraryBootSweep } from "./skills-library-migration.ts";
 import { installedPlaybookInstructions } from "./installed-playbooks.ts";
@@ -9001,7 +9001,7 @@ async function startTurn(
       const limitedUntil = startupRecovery ? limitClock.blockedUntil(instanceId) : null;
       if (limitedUntil) throw new TurnUsageLimitRefusedError(`limit-${randomUUID()}`, `${engineName(instanceId)} is at its usage limit.`, limitedUntil);
       const dispatch = await guardTurnDispatch(shareNote.after(instance.adapter.sendTurn({
-        ...userKeys.turnOverrides(userKeyOwnerFromSender(opts?.sender ?? userMessage?.sender), instance.instanceId, instance.driverKind),
+        ...userKeys.turnOverrides(userKeys.ownerForSender(opts?.sender ?? userMessage?.sender), instance.instanceId, instance.driverKind),
         threadId, botId: bot.id, startupRecovery,
         text: withTurnClock(clock, withRecalled(recalled, dispatchContext.turnText + shareNote.text)),
         ...(recalled ? { recalled } : {}),
@@ -10933,7 +10933,7 @@ async function runClaimedGroupMemberTurn(
       window: roomWindow, tail: roomTail, wrap: (body) => withTurnClock(clock, withRecalled(roomRecalled, body + roomShareNote.text)),
     });
     guardTurnDispatch(roomShareNote.after(instance.adapter.sendTurn({
-        ...roomSession.send, ...userKeys.turnOverrides(userKeyOwnerFromSender(latestUser?.sender), instance.instanceId, instance.driverKind),
+        ...roomSession.send, ...userKeys.turnOverrides(userKeys.ownerForSender(latestUser?.sender), instance.instanceId, instance.driverKind),
         threadId, botId: readyBot.id, text: roomSession.text,
         ...(roomRecalled ? { recalled: roomRecalled } : {}),
         images: turnImages,

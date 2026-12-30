@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join } from "node:path";
 import { PROVIDER_KEY_KINDS, providerBaseUrl, type ProviderKeyKind } from "./provider-key-check.ts";
 import { KEY_REJECTED_REASON, keyRejected } from "./key-rejections.ts";
+import { personKey } from "./person-key.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { isLoopback } from "./provider-key-check.ts";
 
@@ -257,6 +258,19 @@ export class UserKeyStore {
       apiKeyOverride: key,
       ...(compatUrl ? { apiUrlOverride: compatUrl } : {}),
     };
+  }
+
+  /** Resolves either a direct owner id or a hashed `personKey` (`p_...`) recorded on a stored message sender. */
+  ownerForSender(sender?: { id?: string } | null): string | null {
+    const direct = userKeyOwnerFromSender(sender);
+    if (direct) return direct;
+    const id = sender?.id?.trim();
+    if (!id || !id.startsWith("p_")) return null;
+    for (const owner of Object.keys(this.data.users)) {
+      if (owner.startsWith("email:") && personKey({ id: "", email: owner.slice("email:".length) }) === id) return owner;
+      if (owner.startsWith("session:") && personKey({ id: owner.slice("session:".length) }) === id) return owner;
+    }
+    return null;
   }
 
   /**

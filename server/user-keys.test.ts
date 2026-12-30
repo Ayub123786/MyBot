@@ -11,6 +11,7 @@ import { createAccountAuthHandler } from "./routes/account-auth.ts";
 import { createUserKeyRoutes } from "./routes/user-keys.ts";
 import { PASS } from "./routes/table.ts";
 import { SessionRegistry } from "./sessions.ts";
+import { personKey } from "./person-key.ts";
 import { UserKeyStore, userKeyOwner, userKeyOwnerFromSender } from "./user-keys.ts";
 
 const tempDirs: string[] = [];
@@ -52,6 +53,23 @@ describe("UserKeyStore & owner isolation", () => {
     expect(userKeyOwner(sessionAuth("alice@example.com", ["client"], "s2"))).toBe("email:alice@example.com");
     expect(userKeyOwnerFromSender({ id: "email:alice@example.com" })).toBe("email:alice@example.com");
     expect(userKeyOwnerFromSender({ id: "custom-non-user" })).toBeNull();
+  });
+
+  it("resolves hashed personKey sender ids back to the stored personal key owner without accepting spoofed hashes", () => {
+    const store = new UserKeyStore(makeTempDir());
+    store.update("email:alice@example.com", { keys: { gemini: "AIza-alice-hashed" } });
+    store.update("session:pair-1", { keys: { openai: "sk-pair-hashed" } });
+
+    const aliceHash = personKey({ id: "sess-1", email: "Alice@Example.com" });
+    const pairHash = personKey({ id: "pair-1" });
+    expect(aliceHash).toMatch(/^p_/);
+    expect(store.ownerForSender({ id: aliceHash })).toBe("email:alice@example.com");
+    expect(store.turnOverrides(store.ownerForSender({ id: aliceHash }), "geminiApi")).toEqual({
+      apiKeyOverride: "AIza-alice-hashed",
+    });
+    expect(store.ownerForSender({ id: pairHash })).toBe("session:pair-1");
+    expect(store.ownerForSender({ id: "p_wrong_hash" })).toBeNull();
+    expect(store.ownerForSender({ id: "email:alice@example.com" })).toBe("email:alice@example.com");
   });
 
   it("isolates personal keys, redacts secrets in statusFor, persists across reloads, and clears per user", () => {
