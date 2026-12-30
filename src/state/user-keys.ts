@@ -1,3 +1,5 @@
+import type { InstanceInfo } from "./store";
+
 export type PersonalKeyProvider =
   | "anthropic"
   | "openai"
@@ -17,5 +19,6 @@ export type UserKeysStatus =
       email?: string;
       keys: Record<PersonalKeyProvider, { configured: boolean }>;
       openaiCompatUrl: string;
+      instances?: InstanceInfo[];
     }
   | { personal: false };

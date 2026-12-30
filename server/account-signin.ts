@@ -35,6 +35,16 @@ export function signInEnabled(list: SignInAllowList): boolean {
   return list.admins.length + list.members.length > 0;
 }
 
+/** True when any Google account verified by Supabase Auth may sign in (default when Supabase is configured unless disabled or restricted). */
+export function googleOpenSignIn(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.OMB_GOOGLE_SIGNIN === "0" || env.OMB_GOOGLE_SIGNIN === "restricted") return false;
+  if (resolveCompanionControlPlaneURL({ isPackaged: true, environment: env }) || env.OMB_CONTROL_PLANE_URL?.trim()) {
+    return false;
+  }
+  const raw = env.SUPABASE_URL?.trim();
+  return Boolean(raw && /^https?:\/\//i.test(raw));
+}
+
 export type SignInFailure = { ok: false; status: number; error: string };
 
 export interface EmailSignIn {
@@ -99,11 +109,17 @@ export function createEmailSignIn(options: {
     return raw;
   };
 
+  const googleRestricted = () => env.OMB_GOOGLE_SIGNIN === "restricted";
+  const googleAllowed = () =>
+    env.OMB_GOOGLE_SIGNIN !== "0" &&
+    Boolean(resolvedSupabaseUrl()) &&
+    (!googleRestricted() || signInEnabled(allow()));
+
   return {
     enabled: () => signInEnabled(allow()),
-    googleEnabled: () => env.OMB_GOOGLE_SIGNIN !== "0" && signInEnabled(allow()) && Boolean(resolvedSupabaseUrl()),
+    googleEnabled: () => googleAllowed(),
     googleAuthorizeUrl(redirectTo: string) {
-      if (env.OMB_GOOGLE_SIGNIN === "0" || !signInEnabled(allow())) return null;
+      if (!googleAllowed()) return null;
       const base = resolvedSupabaseUrl();
       if (!base) return null;
       const params = new URLSearchParams({ provider: "google", redirect_to: redirectTo });
@@ -213,7 +229,8 @@ export function createEmailSignIn(options: {
           return unavailable(error);
         }
         const email = normalizeAccountEmail(data.user?.email ?? "");
-        const scopes = email ? allowedScopes(email, allow()) : null;
+        const listed = email ? allowedScopes(email, allow()) : null;
+        const scopes = listed ?? (!googleRestricted() && email ? (["client"] as Scope[]) : null);
         if (!email || !scopes || !data.user) return NOT_WELCOME;
         return { ok: true, email, userId: data.user.id || email, scopes };
       } catch (error) {

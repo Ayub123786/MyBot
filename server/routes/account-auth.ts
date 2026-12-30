@@ -106,7 +106,7 @@ export function createAccountAuthHandler(deps: AccountAuthDeps): (ctx: AccountAu
       return true;
     }
 
-    if (!emailSignIn.enabled()) {
+    if (isEmailStart && !emailSignIn.enabled()) {
       json(res, 404, { error: "email sign-in is not set up on this server; use a pairing code" });
       return true;
     }
@@ -127,6 +127,10 @@ export function createAccountAuthHandler(deps: AccountAuthDeps): (ctx: AccountAu
     const accessToken = typeof body?.accessToken === "string" ? body.accessToken.trim() : "";
     const code = typeof body?.code === "string" ? body.code : "";
     const label = typeof body?.label === "string" ? body.label : "";
+    if (accessToken ? !emailSignIn.googleEnabled() && !emailSignIn.enabled() : !emailSignIn.enabled()) {
+      json(res, 404, { error: "email sign-in is not set up on this server; use a pairing code" });
+      return true;
+    }
     const verified = accessToken ? await emailSignIn.verifyAccessToken(accessToken) : await emailSignIn.verify(email, code);
     if (!verified.ok) {
       if (verified.status === 401 || verified.status === 403) sessions.noteFailure(source);

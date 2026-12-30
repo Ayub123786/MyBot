@@ -34,6 +34,7 @@ export function pairIntro({ mode, sent, email, cloudHome, googleSignIn }: { mode
   if (mode === "email" && sent) return `We emailed a sign-in link and code to ${email}. Click the link in the email or enter the code below.`;
   if (googleSignIn && mode === "password") return "Continue with Google or enter the server password to sign in.";
   if (googleSignIn && mode === "email") return "Continue with Google, or enter your email for a one-time code.";
+  if (googleSignIn && mode === "code") return "Continue with Google, or enter the pairing code shown on the server.";
   if (mode === "password") return "Enter the server password to sign in.";
   if (mode === "email") return "Enter your email and we will send you a sign-in link or one-time code.";
   if (cloudHome) return `To open the Cloud, choose Open the Cloud in the ${APP_NAME} app on your computer (Settings → ${APP_NAME} Cloud), or Use in your browser on your Plan page. Have a pairing code? Enter it below.`;
@@ -176,7 +177,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
           </p>
         ) : (
           <>
-            {googleOffered && mode !== "code" ? (
+            {googleOffered ? (
               <>
                 <button
                   type="button"

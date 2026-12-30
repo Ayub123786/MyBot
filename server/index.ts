@@ -505,7 +505,7 @@ import { createWorkspaceBackupRoutes, isWorkspaceBackupSessionControl } from "./
 import { applyPendingWorkspaceRestore, readLastWorkspaceRestore, type WorkspaceRestoreResult } from "./workspace-backup.ts";
 import { repairMovedWorkspacePaths } from "./moved-paths-repair.ts";
 import { createCustomDomainVerifier, customDomainIpv4, normalizeCustomDomain } from "./custom-domain.ts";
-import { allowedScopes, createEmailSignIn, createPasswordSignIn, parseAllowList } from "./account-signin.ts";
+import { allowedScopes, createEmailSignIn, createPasswordSignIn, googleOpenSignIn, parseAllowList } from "./account-signin.ts";
 import { createAccountAuthHandler } from "./routes/account-auth.ts";
 import { ProviderAuthSessions } from "./provider-auth-sessions.ts";
 import {
@@ -681,8 +681,8 @@ const signInAllowList = cacheUntilConfigChanges((config) => ({
 const sessions = new SessionRegistry({
   file: join(DATA_DIR, "sessions.json"),
   emailScopesSnapshot: () => {
-    const membership = signInAllowList();
-    return (email) => allowedScopes(email, membership);
+    const membership = signInAllowList(), openGoogle = googleOpenSignIn();
+    return (email) => allowedScopes(email, membership) ?? (openGoogle ? ["client"] : null);
   },
   portalMembership: hostedWorkspaceConfiguration()?.portalMembership === true,
 });
@@ -13455,7 +13455,7 @@ ROUTES.push(createInstanceRoutes({
   providerConfigBusy: { get: () => providerConfigBusy, set: (busy) => { providerConfigBusy = busy; } },
   providerInstancesChanging, describeInstances, persistProviderInstance, configStatus, broadcast, testCliBinary,
   cliProbeEnvironment, threadBusy, botForThread, activeGroupTurnForBot,
-}), createUserKeyRoutes({ userKeys, readCompatBaseUrl: () => cfg.openaiCompat?.url ?? "", hostedModels: Boolean(hostedModels) }));
+}), createUserKeyRoutes({ userKeys, readCompatBaseUrl: () => cfg.openaiCompat?.url ?? "", hostedModels: Boolean(hostedModels), describePersonalInstances: describeInstances }));
 ROUTES.push(createMcpServerRoutes({
   cfg, sessions, mcpOAuth,
   cloudHome: CLOUD_HOME,

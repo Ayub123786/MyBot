@@ -1,6 +1,7 @@
 import { checkProviderKey, providerBaseUrl } from "../provider-key-check.ts";
 import { noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
 import {
+  PERSONAL_API_INSTANCE_IDS,
   isPersonalKeyProvider,
   userKeyOwner,
   validatePersonalCompatUrl,
@@ -9,18 +10,49 @@ import {
 } from "../user-keys.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
+export interface PersonalInstanceShape {
+  instanceId: string;
+  driverKind?: string;
+  displayName?: string;
+  enabled?: boolean;
+  access?: string;
+  models?: unknown;
+  snapshot?: unknown;
+  icon?: unknown;
+  url?: string;
+}
+
 export interface UserKeyRouteDeps {
   userKeys: UserKeyStore;
   readCompatBaseUrl?: () => string;
   hostedModels?: boolean;
+  describePersonalInstances?: () => Promise<PersonalInstanceShape[]>;
 }
 
 export function createUserKeyRoutes(deps: UserKeyRouteDeps): RouteHandler {
-  const { userKeys, readCompatBaseUrl, hostedModels } = deps;
+  const { userKeys, readCompatBaseUrl, hostedModels, describePersonalInstances } = deps;
+
+  const projectPersonalInstances = async (owner: string | null) => {
+    if (!owner || !describePersonalInstances) return undefined;
+    try {
+      const raw = await describePersonalInstances();
+      const filtered = raw
+        .filter((row) => PERSONAL_API_INSTANCE_IDS.has(row.instanceId))
+        .map(({ instanceId, driverKind, displayName, enabled, access, models, snapshot, icon }) => ({
+          instanceId, driverKind, displayName, enabled, access, models, snapshot, icon,
+        }));
+      return userKeys.projectInstances(owner, filtered);
+    } catch {
+      return undefined;
+    }
+  };
 
   return async ({ req, res, path, method, auth, json, readBody }) => {
     if (method === "GET" && path === "/api/user-keys") {
-      return json(res, 200, userKeys.statusFor(auth));
+      const status = userKeys.statusFor(auth);
+      if (!status.personal) return json(res, 200, status);
+      const instances = await projectPersonalInstances(status.owner);
+      return json(res, 200, { ...status, ...(instances ? { instances } : {}) });
     }
 
     if (method === "PUT" && path === "/api/user-keys") {
@@ -63,7 +95,12 @@ export function createUserKeyRoutes(deps: UserKeyRouteDeps): RouteHandler {
           ...(Object.keys(patchKeys).length > 0 ? { keys: patchKeys } : {}),
           ...(openaiCompatUrl !== undefined ? { openaiCompatUrl } : {}),
         });
-        return json(res, 200, { ...status, ...(auth.kind === "session" && auth.session.email ? { email: auth.session.email } : {}) });
+        const instances = await projectPersonalInstances(owner);
+        return json(res, 200, {
+          ...status,
+          ...(auth.kind === "session" && auth.session.email ? { email: auth.session.email } : {}),
+          ...(instances ? { instances } : {}),
+        });
       } catch (error) {
         const status = typeof (error as { status?: unknown })?.status === "number" ? (error as { status: number }).status : 400;
         return json(res, status, { error: error instanceof Error ? error.message : String(error) });

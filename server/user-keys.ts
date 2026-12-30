@@ -9,6 +9,19 @@ export type PersonalKeyProvider = ProviderKeyKind;
 
 export const PERSONAL_KEY_PROVIDERS: readonly PersonalKeyProvider[] = PROVIDER_KEY_KINDS;
 
+export const PERSONAL_API_INSTANCE_IDS: ReadonlySet<string> = new Set([
+  "openai",
+  "claudeApi",
+  "xaiApi",
+  "openrouter",
+  "geminiApi",
+  "openaiCompat",
+  "mistral",
+  "cerebras",
+  "groq",
+  "meta",
+]);
+
 export function isPersonalKeyProvider(value: unknown): value is PersonalKeyProvider {
   return typeof value === "string" && (PERSONAL_KEY_PROVIDERS as readonly string[]).includes(value);
 }

@@ -108,13 +108,29 @@ describe("the exchange with the control plane", () => {
     });
 
     expect(await signIn.verifyAccessToken("bad-jwt")).toMatchObject({ ok: false, status: 401 });
-    expect(await signIn.verifyAccessToken("other-jwt")).toMatchObject({ ok: false, status: 403 });
+    expect(await signIn.verifyAccessToken("other-jwt")).toEqual({
+      ok: true,
+      email: "stranger@example.test",
+      userId: "sb-user-2",
+      scopes: ["client"],
+    });
     expect(await signIn.verifyAccessToken("valid-jwt")).toEqual({
       ok: true,
       email: "bhavyyaa106@gmail.com",
       userId: "sb-user-1",
       scopes: ["admin", "client"],
     });
+
+    const restrictedSignIn = createEmailSignIn({
+      allow: { admins: ["bhavyyaa106@gmail.com"], members: [] },
+      env: {
+        SUPABASE_URL: "https://example.supabase.co",
+        SUPABASE_SERVICE_ROLE_KEY: "service-role",
+        OMB_GOOGLE_SIGNIN: "restricted",
+      },
+      supabaseClient,
+    });
+    expect(await restrictedSignIn.verifyAccessToken("other-jwt")).toMatchObject({ ok: false, status: 403 });
   });
 
   it("reports clear errors when neither Supabase nor an https control plane is configured", async () => {
@@ -145,7 +161,7 @@ describe("password sign-in", () => {
 });
 
 describe("Supabase Google sign-in", () => {
-  it("builds a Supabase Google OAuth authorize URL when allow-listed and SUPABASE_URL is set", () => {
+  it("opens Google OAuth to all users when SUPABASE_URL is set, supports restricted mode, and respects OMB_GOOGLE_SIGNIN=0", () => {
     const enabled = createEmailSignIn({
       allow: { admins: ["bhavyyaa106@gmail.com"], members: [] },
       env: { SUPABASE_URL: "https://proj.supabase.co/" },
@@ -155,12 +171,21 @@ describe("Supabase Google sign-in", () => {
       "https://proj.supabase.co/auth/v1/authorize?provider=google&redirect_to=https%3A%2F%2Fmybot-2khy.onrender.com%2Fpair",
     );
 
-    const disabledByEmptyList = createEmailSignIn({
+    const openWithoutAllowList = createEmailSignIn({
       allow: { admins: [], members: [] },
       env: { SUPABASE_URL: "https://proj.supabase.co" },
     });
-    expect(disabledByEmptyList.googleEnabled()).toBe(false);
-    expect(disabledByEmptyList.googleAuthorizeUrl("https://mybot-2khy.onrender.com/pair")).toBeNull();
+    expect(openWithoutAllowList.googleEnabled()).toBe(true);
+    expect(openWithoutAllowList.googleAuthorizeUrl("https://mybot-2khy.onrender.com/pair")).toBe(
+      "https://proj.supabase.co/auth/v1/authorize?provider=google&redirect_to=https%3A%2F%2Fmybot-2khy.onrender.com%2Fpair",
+    );
+
+    const restrictedEmptyList = createEmailSignIn({
+      allow: { admins: [], members: [] },
+      env: { SUPABASE_URL: "https://proj.supabase.co", OMB_GOOGLE_SIGNIN: "restricted" },
+    });
+    expect(restrictedEmptyList.googleEnabled()).toBe(false);
+    expect(restrictedEmptyList.googleAuthorizeUrl("https://mybot-2khy.onrender.com/pair")).toBeNull();
 
     const disabledByFlag = createEmailSignIn({
       allow: { admins: ["bhavyyaa106@gmail.com"], members: [] },

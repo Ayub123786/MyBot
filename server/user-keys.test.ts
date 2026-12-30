@@ -3,10 +3,14 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createEmailSignIn } from "./account-signin.ts";
 import { createOpenAIChatRuntime } from "./drivers/openai-chat.ts";
 import { requiredScope, type RequestAuth } from "./request-auth.ts";
+import { createAccountAuthHandler } from "./routes/account-auth.ts";
 import { createUserKeyRoutes } from "./routes/user-keys.ts";
 import { PASS } from "./routes/table.ts";
+import { SessionRegistry } from "./sessions.ts";
 import { UserKeyStore, userKeyOwner, userKeyOwnerFromSender } from "./user-keys.ts";
 
 const tempDirs: string[] = [];
@@ -134,7 +138,13 @@ describe("user-keys HTTP routes & scope", () => {
 
     const dir = makeTempDir();
     const userKeys = new UserKeyStore(dir);
-    const handler = createUserKeyRoutes({ userKeys });
+    const handler = createUserKeyRoutes({
+      userKeys,
+      describePersonalInstances: async () => [
+        { instanceId: "geminiApi", driverKind: "openai-compat", displayName: "Google Gemini", access: "api", snapshot: { state: "unavailable", reason: "missing" } },
+        { instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude Code", access: "cli", snapshot: { state: "available" } },
+      ],
+    });
 
     const call = async (method: string, path: string, auth: RequestAuth, body?: unknown) => {
       let statusCode = 0;
@@ -168,13 +178,67 @@ describe("user-keys HTTP routes & scope", () => {
     const savedAlice = await call("PUT", "/api/user-keys", alice, { keys: { gemini: "AIza-alice" } });
     expect(savedAlice.status).toBe(200);
     expect((savedAlice.body as { keys: { gemini: { configured: boolean } } }).keys.gemini.configured).toBe(true);
+    expect((savedAlice.body as { instances: Array<{ instanceId: string; snapshot: { state: string } }> }).instances).toEqual([
+      expect.objectContaining({ instanceId: "geminiApi", snapshot: { state: "available", authenticated: true, version: null } }),
+    ]);
 
     const bobStatus = await call("GET", "/api/user-keys", bob);
     expect(bobStatus.status).toBe(200);
     expect((bobStatus.body as { keys: { gemini: { configured: boolean } } }).keys.gemini.configured).toBe(false);
+    expect((bobStatus.body as { instances: Array<{ instanceId: string; snapshot: { state: string } }> }).instances).toEqual([
+      expect.objectContaining({ instanceId: "geminiApi", snapshot: { state: "unavailable", reason: "missing" } }),
+    ]);
 
     const bobTestNoKey = await call("POST", "/api/user-keys/test", bob, { provider: "gemini" });
     expect(bobTestNoKey.status).toBe(400);
+  });
+
+  it("lets any Google user sign in even with an empty email allow-list", async () => {
+    const dir = makeTempDir();
+    const supabaseClient = {
+      auth: {
+        getUser: async (jwt: string) =>
+          jwt === "google-jwt"
+            ? { data: { user: { id: "g-123", email: "anyone@gmail.com" } }, error: null }
+            : { data: { user: null }, error: { message: "bad", status: 401 } },
+      },
+    } as unknown as SupabaseClient;
+    const emailSignIn = createEmailSignIn({
+      allow: { admins: [], members: [] },
+      env: { SUPABASE_URL: "https://proj.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role" },
+      supabaseClient,
+    });
+    const sessions = new SessionRegistry({
+      file: join(dir, "sessions.json"),
+      emailScopesSnapshot: () => (email) => email === "anyone@gmail.com" ? ["client"] : null,
+    });
+    const handler = createAccountAuthHandler({
+      cloudHome: false,
+      cloudPersonalRefusal: "personal",
+      emailSignIn,
+      passwordSignIn: { enabled: () => false, verify: () => ({ ok: false, status: 404, error: "off" }) },
+      sessions,
+      sessionCookie: "omb_session_1",
+      environmentBase: () => ({ environmentId: "env-1", desktopManaged: false, sharedComputers: false }),
+      json: (res, status, payload) => {
+        (res as { statusCode: number; body?: unknown }).statusCode = status;
+        (res as { statusCode: number; body?: unknown }).body = payload;
+      },
+      readBody: async () => ({ accessToken: "google-jwt", label: "Chrome" }),
+    });
+    const res = { setHeader: () => {}, statusCode: 0, body: null as unknown } as unknown as ServerResponse & { statusCode: number; body: unknown };
+    const handled = await handler({
+      req: { headers: { "content-type": "application/json" } } as IncomingMessage,
+      res,
+      method: "POST",
+      path: "/api/auth/email/verify",
+    });
+    expect(handled).toBe(true);
+    expect(res.statusCode).toBe(200);
+    expect((res.body as { session: { email: string; scopes: string[] } }).session).toMatchObject({
+      email: "anyone@gmail.com",
+      scopes: ["client"],
+    });
   });
 });
 

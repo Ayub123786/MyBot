@@ -1173,7 +1173,7 @@ export function reducer(state: AppState, action: Action): AppState {
     case "instances":
       return { ...state, instances: action.instances };
     case "configStatus": return { ...state, config: action.config };
-    case "userKeys": return { ...state, userKeys: action.userKeys };
+    case "userKeys": return { ...state, userKeys: action.userKeys, ...(state.instances.length === 0 && action.userKeys.personal && action.userKeys.instances ? { instances: action.userKeys.instances } : {}) };
     case "liveCall":
       return { ...state, liveCall: action.call, liveCallVersion: state.liveCallVersion + 1 };
     case "liveCallLookup":
@@ -3130,13 +3130,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return current;
     };
     const peripheralParts: PeripheralPart[] = [
-      {
-        key: "instances",
-        request: async () => {
-          const { instances } = await api("/api/instances");
-          return () => rawDispatch({ type: "instances", instances });
-        },
-      },
+      { key: "instances", request: async () => { try { const { instances } = await api("/api/instances"); return () => rawDispatch({ type: "instances", instances }); } catch (e) { if (e instanceof ApiError && e.status === 403) return () => {}; throw e; } } },
       { key: "config", request: async () => { const config = await api("/api/config"); return () => rawDispatch({ type: "configStatus", config }); } },
       { key: "userKeys", request: async () => { const userKeys = await api("/api/user-keys").catch(() => ({ personal: false as const })); return () => rawDispatch({ type: "userKeys", userKeys }); } },
       {
@@ -3454,10 +3448,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const instanceProbe = useRef<Promise<void> | null>(null);
   const refreshInstances = useCallback(async (options?: { reportErrors?: boolean }) => {
-    const probe = instanceProbe.current ??= api("/api/instances", { timeoutMs: 120_000 }).then(({ instances }) => {
-      if (!Array.isArray(instances)) throw new Error(t("engineSetup.invalidStatus"));
-      rawDispatch({ type: "instances", instances });
-    });
+    const probe = instanceProbe.current ??= api("/api/instances", { timeoutMs: 120_000 })
+      .then(({ instances }) => { if (!Array.isArray(instances)) throw new Error(t("engineSetup.invalidStatus")); rawDispatch({ type: "instances", instances }); })
+      .catch(async (error) => {
+        if (error instanceof ApiError && error.status === 403) {
+          const uk = await api("/api/user-keys").catch(() => null);
+          if (uk?.personal && Array.isArray(uk.instances)) rawDispatch({ type: "instances", instances: uk.instances });
+          return;
+        }
+        throw error;
+      });
     try {
       await probe;
     } catch (error) {
