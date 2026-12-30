@@ -1,9 +1,6 @@
 # MyBot
 
-**MyBot** is an AI agent desktop application designed specifically for investment firms, venture capital (VC) funds, and private equity (PE) teams. It provides a coordinated team of AI agents to accelerate deal sourcing, investment memo drafting, financial modeling, competitor analysis, and comprehensive due diligence.
-
-> **Attribution:** Based on OpenMausBot by Milind Soni (Apache-2.0).  
-> Copyright 2026 Milind Soni and OpenMausBot contributors.
+**MyBot** is an AI agent workspace designed for investment firms, venture capital (VC) funds, private equity (PE) teams, and personal AI automation. It provides a coordinated team of AI agents to accelerate deal sourcing, investment memo drafting, financial modeling, competitor analysis, and due diligence.
 
 ---
 
@@ -75,7 +72,4 @@ The installer will be generated in `release/MyBot-<version>-setup.exe`.
 
 MyBot is licensed under the **Apache License, Version 2.0**.
 
-Based on OpenMausBot by Milind Soni (Apache-2.0).  
-Original copyright &copy; 2026 Milind Soni and OpenMausBot contributors.
-
-See [LICENSE](LICENSE), [NOTICE](NOTICE), and [LICENSING.md](LICENSING.md) for full terms.
+See [LICENSE](LICENSE) for full terms.

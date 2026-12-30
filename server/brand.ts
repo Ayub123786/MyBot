@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { APP_NAME } from "../shared/brand.ts";
 
 import { DATA_DIR } from "./config.ts";
 import { entitled } from "./enterprise.ts";
@@ -38,7 +39,7 @@ export const brandSchema = z
 
 export type Brand = z.infer<typeof brandSchema>;
 
-export const DEFAULT_BRAND: Brand = { name: "OpenMausBot" };
+export const DEFAULT_BRAND: Brand = { name: APP_NAME };
 
 export interface BrandStatus {
   brand: Brand;

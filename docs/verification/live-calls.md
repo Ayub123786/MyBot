@@ -5,9 +5,7 @@ things in its chat. Every request spoken on it carries the call's id, and a call
 that went live leaves one "call" row when it ends, which the desktop draws as a
 record of what the bot did. This recipe checks both against the fake GPT-Live
 (`server/testing/fake-openai-live.ts`) and the fake engine in a disposable
-workspace. Nothing here touches audio, a real OpenAI key or a phone. The design
-is "The call id and the call row" in
-`docs/superpowers/specs/2026-09-25-live-call-bar-design.md`.
+workspace. Nothing here touches audio, a real OpenAI key or a phone.
 
 ## Sub-features
 
@@ -104,8 +102,8 @@ curl -s -X POST http://127.0.0.1:PORT/api/live/session -H 'content-type: applica
 curl -s http://127.0.0.1:PORT/api/live/call
 curl -s -X POST http://127.0.0.1:PORT/api/live/call/end -H 'content-type: application/json' \
   -d '{"callId":"CALL_ID"}'
-pnpm control:omb ui wait-settle --ui /tmp/openmausbot-verify-data-XXXXXX/ui.json --timeout 60
-pnpm control:omb ui snapshot --ui /tmp/openmausbot-verify-data-XXXXXX/ui.json
+pnpm control:omb ui wait-settle --ui /tmp/mybot-verify-data-XXXXXX/ui.json --timeout 60
+pnpm control:omb ui snapshot --ui /tmp/mybot-verify-data-XXXXXX/ui.json
 curl -s "http://127.0.0.1:PORT/api/threads/THREAD_ID/messages?limit=20"
 ```
 

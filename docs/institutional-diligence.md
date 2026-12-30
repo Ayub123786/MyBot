@@ -1,9 +1,6 @@
 # MyBot Institutional Diligence & Deal Workspace Guide
 
-**MyBot** is an institutional AI agent desktop application purpose-built for venture capital (VC) funds, private equity (PE) firms, and investment committees. It replaces fragmented diligence workflows with a coordinated, autonomous deal team operating in strictly isolated, confidential data rooms.
-
-> **Attribution:** Based on OpenMausBot by Milind Soni (Apache-2.0).  
-> Original copyright © 2026 Milind Soni and OpenMausBot contributors.
+**MyBot** is an institutional AI agent platform purpose-built for venture capital (VC) funds, private equity (PE) firms, and investment committees. It replaces fragmented diligence workflows with a coordinated, autonomous deal team operating in strictly isolated, confidential data rooms.
 
 ---
 

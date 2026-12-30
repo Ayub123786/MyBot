@@ -1,8 +1,7 @@
 # Chat widgets
 
 A bot shows a widget with `show_widget`, the person presses a button on it, and
-the press reaches the bot as their next message. Design:
-[`docs/superpowers/specs/2026-10-13-chat-widgets-design.md`](../superpowers/specs/2026-10-13-chat-widgets-design.md).
+the press reaches the bot as their next message.
 
 To see widgets with a real bot, paste the prompts in
 [Chat widgets: prompts to try with a real bot](widget-prompts.md).
@@ -46,7 +45,7 @@ the samples in `shared/widget-samples.ts` to `/api/internal/options-card` as
 file to let the turn finish, then:
 
 ```sh
-H=/tmp/openmausbot-verify-data-XXXXXX/ui.json
+H=/tmp/mybot-verify-data-XXXXXX/ui.json
 pnpm control:omb ui snapshot --ui $H
 pnpm control:omb ui click --ui $H --name "Create routine"
 pnpm control:omb ui wait-settle --ui $H --timeout 60

@@ -1,9 +1,6 @@
 # MyBot Investor & Deal Team Quickstart Guide
 
-Welcome to **MyBot**, the AI agent desktop platform designed specifically for investment firms, venture capital (VC) funds, and private equity (PE) deal teams.
-
-> **Attribution:** Based on OpenMausBot by Milind Soni (Apache-2.0).  
-> Copyright © 2026 Milind Soni and OpenMausBot contributors.
+Welcome to **MyBot**, the AI agent platform designed for investment firms, venture capital (VC) funds, and private equity (PE) deal teams.
 
 ---
 

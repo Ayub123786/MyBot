@@ -1,8 +1,5 @@
 # Local environments (switchable setups)
 
-Design: [local environments design](../superpowers/specs/2026-10-07-local-environments-design.md);
-summary: [plan](../plans/local-environments.md).
-
 Creating and switching named local environments is packaged-desktop
 behavior: the control surface cannot drive it, and an unpackaged dev run
 returns `dev` for create and switch (the "Environments on this computer"
@@ -26,7 +23,7 @@ They do not prove the user workflow — the recipe does.
 - A packaged desktop installation of this branch, signed in on This
   computer with at least one bot so the bot list is visibly non-empty.
 - The registry lives in the app's user-data folder: on macOS
-  `~/Library/Application Support/OpenMausBot/environments.json`.
+  `~/Library/Application Support/MyBot/environments.json`.
 - The app log (`server.log` in the app's logs directory) records every
   switch decision; keep it open.
 
@@ -75,7 +72,7 @@ Simulate an environment on a drive that is gone, without a real drive:
 
 1. Quit the app completely.
 2. Edit `environments.json`: point an **inactive** entry's `dataDir` at a
-   path whose parent does not exist, e.g. `/Volumes/NO-VOLUME/openmausbot-env`.
+   path whose parent does not exist, e.g. `/Volumes/NO-VOLUME/mybot-env`.
 3. Launch the app on This computer. Expect: the row shows a **missing**
    badge (the flag is stamped at read time, so it clears when the path
    reappears).
@@ -84,7 +81,7 @@ Simulate an environment on a drive that is gone, without a real drive:
    log has the details."), and the installation left exactly where it was —
    This computer running, `activeId` unchanged, old server restarted by the
    rollback. The log shows
-   `switch to /Volumes/NO-VOLUME/openmausbot-env aborted: target unavailable`
+   `switch to /Volumes/NO-VOLUME/mybot-env aborted: target unavailable`
    followed by `environment switch to … failed (unavailable)` — the probe
    refused to create a directory through the missing parent, and the entry
    keeps its **missing** badge.
@@ -101,7 +98,7 @@ Make the **active** environment unbootable:
    cannot create its data dir exits quickly; a hung child burns the full
    probe timeout per attempt), then:
    - the installation comes up on This computer with normal data,
-   - a dialog titled **"The environment was unhealthy"** says OpenMausBot
+   - a dialog titled **"The environment was unhealthy"** says MyBot
      "came up on this computer's default data folder instead" and to choose
      the environment again once it is available,
    - `environments.json` shows `activeId` reset to `"local"`, and the entry
