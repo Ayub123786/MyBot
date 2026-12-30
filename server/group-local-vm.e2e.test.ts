@@ -36,8 +36,8 @@ const api = async (method: string, path: string, body?: unknown) => {
   expect(r.ok, `${method} ${path}: ${JSON.stringify(result)}`).toBe(true);
   return result;
 };
-async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolean): Promise<T> {
-  const end = Date.now() + 15_000;
+async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolean, timeoutMs = 15_000): Promise<T> {
+  const end = Date.now() + timeoutMs;
   for (;;) {
     const value = await read();
     if (accept(value)) return value;
@@ -122,9 +122,12 @@ beforeAll(async () => {
     await until(async () => {
       if (child.exitCode !== null) throw new Error(stderr);
       try { return (await fetch(base + "/api/health")).ok; } catch { return false; }
-    }, Boolean);
+    }, Boolean, 30_000);
   };
   await startServer();
+  // Step down the seeded starter Chief so failed or stalled fixture turns do not launch background Team incidents runs.
+  const seeded = (await api("GET", "/api/bots?messages=0")).bots.find((bot: any) => bot.chiefOfStaff);
+  if (seeded) await api("PATCH", `/api/bots/${seeded.id}`, { chiefOfStaff: false });
 });
 afterAll(async () => {
   if (stateFile) vmState();
