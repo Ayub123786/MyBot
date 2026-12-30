@@ -727,10 +727,14 @@ export function SettingsModal() {
                 </div>
               ) : null}
               <div className="text-[11.5px] font-medium uppercase tracking-wide text-ink-secondary">{t("keys.providers.title")}</div>
-              <p className="-mt-3 text-[12px] leading-relaxed text-ink-secondary">{t("keys.providers.subtitle")}</p>
+              <p className="-mt-3 text-[12px] leading-relaxed text-ink-secondary">
+                {state.userKeys?.personal
+                  ? `Personal API keys for ${state.userKeys.email || state.userKeys.owner} — keys you save stay with your login only and are never shared with other users.`
+                  : t("keys.providers.subtitle")}
+              </p>
               <ApiKeyRow section="openai" testProvider="openai" />
               <ApiKeyRow section="anthropic" testProvider="anthropic" />
-              <AnthropicEveryClaudeBot />
+              {state.userKeys?.personal ? null : <AnthropicEveryClaudeBot />}
               <ApiKeyRow section="gemini" testProvider="gemini" />
               <ApiKeyRow section="xai" testProvider="xai" />
               <ApiKeyRow section="openrouter" testProvider="openrouter" />

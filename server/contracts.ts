@@ -113,6 +113,9 @@ export interface SendTurnInput {
   confinedWhy?: string;
   /** Images for this user turn only; kept out of replay transcripts. */
   images?: TurnImageInput[];
+  /** Per-user API key/URL override for this turn only (never stored on the bot or instance). */
+  apiKeyOverride?: string;
+  apiUrlOverride?: string;
   model?: string;
   effort?: EffortLevel;
   variant?: string;

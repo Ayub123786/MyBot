@@ -332,6 +332,18 @@ const SYSTEM_FILES: ReadonlyArray<{
       }
     },
   },
+  {
+    file: "user-keys.json",
+    storagePath: "_system/user-keys.json",
+    isValid: (text) => {
+      try {
+        const parsed = JSON.parse(text) as { version?: unknown; users?: unknown };
+        return Boolean(parsed && typeof parsed === "object" && parsed.version === 1 && parsed.users && typeof parsed.users === "object" && !Array.isArray(parsed.users));
+      } catch {
+        return false;
+      }
+    },
+  },
 ];
 
 async function hydrateSystemFiles(client: SupabaseClient, dataDir: string, bucket: string): Promise<number> {
@@ -885,6 +897,10 @@ export function queueSupabaseSessionSync(rawSessionsJson: string): void {
 
 export function queueSupabaseConfigSync(rawConfigJson: string): void {
   queueSystemFileSync("syncConfig", "_system/config.json", rawConfigJson, "application/json");
+}
+
+export function queueSupabaseUserKeysSync(rawUserKeysJson: string): void {
+  queueSystemFileSync("syncUserKeys", "_system/user-keys.json", rawUserKeysJson, "application/json");
 }
 
 export function queueSupabaseAuditSync(entry: Record<string, unknown>): void {

@@ -1,0 +1,257 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createOpenAIChatRuntime } from "./drivers/openai-chat.ts";
+import { requiredScope, type RequestAuth } from "./request-auth.ts";
+import { createUserKeyRoutes } from "./routes/user-keys.ts";
+import { PASS } from "./routes/table.ts";
+import { UserKeyStore, userKeyOwner, userKeyOwnerFromSender } from "./user-keys.ts";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "omb-user-keys-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function sessionAuth(email: string, scopes: ("admin" | "client")[] = ["client"], id = "sess-1"): RequestAuth {
+  return {
+    kind: "session",
+    via: "cookie",
+    scopes,
+    session: {
+      id,
+      tokenHash: `hash-${id}`,
+      email,
+      scopes,
+      label: email,
+      createdAt: 1_700_000_000_000,
+      lastSeenAt: 1_700_000_000_000,
+      expiresAt: 1_800_000_000_000,
+    },
+  };
+}
+
+afterEach(() => {
+  while (tempDirs.length) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe("UserKeyStore & owner isolation", () => {
+  it("maps authenticated sessions to normalized per-person keys and keeps loopback null", () => {
+    expect(userKeyOwner({ kind: "loopback", scopes: ["admin"] })).toBeNull();
+    expect(userKeyOwner(sessionAuth("Alice@Example.com ", ["admin"], "s1"))).toBe("email:alice@example.com");
+    expect(userKeyOwner(sessionAuth("alice@example.com", ["client"], "s2"))).toBe("email:alice@example.com");
+    expect(userKeyOwnerFromSender({ id: "email:alice@example.com" })).toBe("email:alice@example.com");
+    expect(userKeyOwnerFromSender({ id: "custom-non-user" })).toBeNull();
+  });
+
+  it("isolates personal keys, redacts secrets in statusFor, persists across reloads, and clears per user", () => {
+    const dir = makeTempDir();
+    let persists = 0;
+    const store = new UserKeyStore(dir, { onPersist: () => { persists += 1; } });
+
+    const alice = sessionAuth("alice@example.com", ["client"], "s-alice");
+    const bob = sessionAuth("bob@example.com", ["client"], "s-bob");
+    const aliceOwner = userKeyOwner(alice)!;
+    const bobOwner = userKeyOwner(bob)!;
+
+    store.update(aliceOwner, {
+      keys: { gemini: "AIza-alice-secret-1", openaiCompat: "sk-compat-alice" },
+      openaiCompatUrl: "https://api.groq.com/openai/v1/",
+    });
+    store.update(bobOwner, {
+      keys: { gemini: "AIza-bob-secret-2" },
+    });
+
+    expect(persists).toBe(2);
+
+    const aliceStatus = store.statusFor(alice);
+    const bobStatus = store.statusFor(bob);
+    const aliceSerialized = JSON.stringify(aliceStatus);
+    expect(aliceSerialized).not.toContain("AIza-alice-secret-1");
+    expect(aliceSerialized).not.toContain("sk-compat-alice");
+    expect(aliceSerialized).not.toContain("AIza-bob-secret-2");
+
+    expect(aliceStatus.personal && aliceStatus.keys.gemini.configured).toBe(true);
+    expect(aliceStatus.personal && aliceStatus.keys.openaiCompat.configured).toBe(true);
+    expect(aliceStatus.personal && aliceStatus.openaiCompatUrl).toBe("https://api.groq.com/openai/v1");
+
+    expect(bobStatus.personal && bobStatus.keys.gemini.configured).toBe(true);
+    expect(bobStatus.personal && bobStatus.keys.openaiCompat.configured).toBe(false);
+    expect(bobStatus.personal && bobStatus.openaiCompatUrl).toBe("");
+
+    expect(store.turnOverrides(aliceOwner, "geminiApi")).toEqual({ apiKeyOverride: "AIza-alice-secret-1" });
+    expect(store.turnOverrides(bobOwner, "geminiApi")).toEqual({ apiKeyOverride: "AIza-bob-secret-2" });
+    expect(store.turnOverrides("email:carol@example.com", "geminiApi")).toEqual({});
+    expect(store.turnOverrides(aliceOwner, "openaiCompat")).toEqual({
+      apiKeyOverride: "sk-compat-alice",
+      apiUrlOverride: "https://api.groq.com/openai/v1",
+    });
+
+    const instances = [
+      { instanceId: "geminiApi", driverKind: "openai-compat", snapshot: { state: "unavailable", reason: "missing key" } },
+      { instanceId: "openai", driverKind: "openai-compat", snapshot: { state: "unavailable", reason: "missing key" } },
+    ];
+    const aliceProjected = store.projectInstances(aliceOwner, instances);
+    const bobProjected = store.projectInstances(bobOwner, instances);
+    const carolProjected = store.projectInstances("email:carol@example.com", instances);
+    expect(aliceProjected[0].snapshot).toEqual({ state: "available", authenticated: true, version: null });
+    expect(aliceProjected[1].snapshot).toEqual({ state: "unavailable", reason: "missing key" });
+    expect(bobProjected[0].snapshot).toEqual({ state: "available", authenticated: true, version: null });
+    expect(carolProjected[0].snapshot).toEqual({ state: "unavailable", reason: "missing key" });
+
+    // Reload from disk verifies durability.
+    const reloaded = new UserKeyStore(dir);
+    expect(reloaded.keyFor(aliceOwner, "gemini")).toBe("AIza-alice-secret-1");
+    expect(reloaded.keyFor(bobOwner, "gemini")).toBe("AIza-bob-secret-2");
+    expect(JSON.parse(readFileSync(join(dir, "user-keys.json"), "utf8")).users[aliceOwner].keys.gemini).toBe("AIza-alice-secret-1");
+
+    // Clearing Alice's Gemini key leaves Bob's intact.
+    reloaded.update(aliceOwner, { keys: { gemini: "" } });
+    expect(reloaded.keyFor(aliceOwner, "gemini")).toBeUndefined();
+    expect(reloaded.keyFor(bobOwner, "gemini")).toBe("AIza-bob-secret-2");
+  });
+
+  it("rejects whitespace keys and non-https non-loopback openaiCompatUrl values", () => {
+    const dir = makeTempDir();
+    const store = new UserKeyStore(dir);
+    expect(() => store.update("email:a@b.com", { keys: { openai: "sk-bad key" } })).toThrow(/spaces/);
+    expect(() => store.update("email:a@b.com", { openaiCompatUrl: "http://example.com/v1" })).toThrow(/https/);
+    expect(() => store.update("email:a@b.com", { openaiCompatUrl: "http://127.0.0.1:11434/v1" })).not.toThrow();
+  });
+});
+
+describe("user-keys HTTP routes & scope", () => {
+  it("allows authenticated clients on /api/user-keys and /api/user-keys/test", async () => {
+    expect(requiredScope("GET", "/api/user-keys")).toBe("client");
+    expect(requiredScope("PUT", "/api/user-keys")).toBe("client");
+    expect(requiredScope("POST", "/api/user-keys/test")).toBe("client");
+
+    const dir = makeTempDir();
+    const userKeys = new UserKeyStore(dir);
+    const handler = createUserKeyRoutes({ userKeys });
+
+    const call = async (method: string, path: string, auth: RequestAuth, body?: unknown) => {
+      let statusCode = 0;
+      let jsonBody: unknown = null;
+      const result = await handler({
+        req: { headers: {} } as IncomingMessage,
+        res: {} as ServerResponse,
+        url: new URL(`http://localhost${path}`),
+        path,
+        method,
+        auth,
+        json: (_res, status, payload) => {
+          statusCode = status;
+          jsonBody = payload;
+        },
+        readBody: async () => body,
+      } as Parameters<typeof handler>[0]);
+      if (result === PASS) return { status: 404, body: null };
+      return { status: statusCode, body: jsonBody };
+    };
+
+    const loopbackGet = await call("GET", "/api/user-keys", { kind: "loopback", scopes: ["admin"] });
+    expect(loopbackGet).toEqual({ status: 200, body: { personal: false } });
+
+    const loopbackPut = await call("PUT", "/api/user-keys", { kind: "loopback", scopes: ["admin"] }, { keys: { openai: "sk-1" } });
+    expect(loopbackPut.status).toBe(400);
+
+    const alice = sessionAuth("alice@example.com", ["client"], "s-a");
+    const bob = sessionAuth("bob@example.com", ["client"], "s-b");
+
+    const savedAlice = await call("PUT", "/api/user-keys", alice, { keys: { gemini: "AIza-alice" } });
+    expect(savedAlice.status).toBe(200);
+    expect((savedAlice.body as { keys: { gemini: { configured: boolean } } }).keys.gemini.configured).toBe(true);
+
+    const bobStatus = await call("GET", "/api/user-keys", bob);
+    expect(bobStatus.status).toBe(200);
+    expect((bobStatus.body as { keys: { gemini: { configured: boolean } } }).keys.gemini.configured).toBe(false);
+
+    const bobTestNoKey = await call("POST", "/api/user-keys/test", bob, { provider: "gemini" });
+    expect(bobTestNoKey.status).toBe(400);
+  });
+});
+
+describe("createOpenAIChatRuntime per-turn apiKeyOverride", () => {
+  it("routes each user's turn through their own personal API key when workspace key is unset", async () => {
+    const authHeaders: string[] = [];
+    const server = createServer((req, res) => {
+      authHeaders.push(String(req.headers.authorization ?? ""));
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        choices: [{ message: { role: "assistant", content: "hi there" }, finish_reason: "stop" }],
+      }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      const runtime = createOpenAIChatRuntime({
+        input: {
+          instanceId: "geminiApi",
+          displayName: "Google Gemini",
+          enabled: true,
+          config: {},
+          environment: {},
+        },
+        driverKind: "openai-compat",
+        apiKey: "",
+        apiUrl: `http://127.0.0.1:${port}/v1`,
+        timeoutMs: 10_000,
+        tools: false,
+        models: () => ({ default: "gemini-2.5-flash", options: [{ id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" }] }),
+        requestBody: (model, messages, stream) => ({ model, messages, stream }),
+        httpErrorLabel: "Google Gemini",
+        missingKeyError: "Add a Gemini key",
+        unavailableReason: "Add a Gemini key",
+        nativeLog: {
+          source: "gemini",
+          outgoing: () => ({}),
+          incoming: () => ({}),
+        },
+      });
+
+      const completed = new Promise<boolean>((resolve) => {
+        const unsub = runtime.adapter.onEvent((event) => {
+          if (event.threadId === "t-alice" && event.type === "turn.completed") {
+            unsub();
+            resolve(event.ok);
+          }
+        });
+      });
+
+      await runtime.adapter.sendTurn({
+        threadId: "t-alice",
+        text: "hello",
+        apiKeyOverride: "alice-personal-key",
+      });
+      expect(await completed).toBe(true);
+
+      const completedBob = new Promise<boolean>((resolve) => {
+        const unsub = runtime.adapter.onEvent((event) => {
+          if (event.threadId === "t-bob" && event.type === "turn.completed") {
+            unsub();
+            resolve(event.ok);
+          }
+        });
+      });
+      await runtime.adapter.sendTurn({
+        threadId: "t-bob",
+        text: "hello bob",
+        apiKeyOverride: "bob-personal-key",
+      });
+      expect(await completedBob).toBe(true);
+
+      await expect(runtime.adapter.sendTurn({ threadId: "t-carol", text: "no key" })).rejects.toThrow(/Add a Gemini key/);
+      expect(authHeaders).toEqual(["Bearer alice-personal-key", "Bearer bob-personal-key"]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

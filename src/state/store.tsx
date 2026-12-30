@@ -19,7 +19,8 @@ import { reduceNotificationFeed, type NotificationFeedAction } from "./notificat
 import { bumpThreadUpdatedAt, mergeTaskStamps, rewindThreadUpdatedAt } from "./thread-stamps";
 import { botOpensTo, openBot, openNotificationTarget, visibleNotificationThread } from "./thread-navigation";
 import { patchGroupTask } from "./thread-edits";
-import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state";
+import { savedStateAction, type SavedOwner, type SavedSnapshot } from "./saved-state"; import type { UserKeysStatus } from "./user-keys";
+export type { PersonalKeyProvider, UserKeysStatus } from "./user-keys";
 export { awayFromMainThread, botOpensTo, openBot, openBotThread, openNotificationTarget, openThread, visibleNotificationThread, type ThreadTarget } from "./thread-navigation";
 import type { TurnDigest } from "../../shared/digest";
 import type { ToolScope } from "../../shared/tool-scope";
@@ -593,7 +594,7 @@ export interface AppState {
   sections?: string[];
   instances: InstanceInfo[];
   modelVariantSessions: Record<string, ModelVariantSession>;
-  config: ConfigStatus | null;
+  config: ConfigStatus | null; userKeys: UserKeysStatus | null;
   liveCall: LiveCallState | null;
   liveCallVersion: number;
   liveCallLookupSeq: number;
@@ -791,7 +792,7 @@ export type Action =
   | { type: "interruptGroup"; groupId: string; threadId?: string; onError?: () => void }
   | { type: "setGroupHold"; groupId: string; botId: string; held: boolean }
   | { type: "instances"; instances: InstanceInfo[] }
-  | { type: "configStatus"; config: ConfigStatus }
+  | { type: "configStatus"; config: ConfigStatus } | { type: "userKeys"; userKeys: UserKeysStatus }
   | { type: "liveCall"; call: LiveCallState | null }
   /** Applied only if no live.call frame landed and no later lookup answered while it was out. */
   | { type: "liveCallLookup"; call: LiveCallState | null; since: number; seq: number }
@@ -1171,8 +1172,8 @@ export function reducer(state: AppState, action: Action): AppState {
     }
     case "instances":
       return { ...state, instances: action.instances };
-    case "configStatus":
-      return { ...state, config: action.config };
+    case "configStatus": return { ...state, config: action.config };
+    case "userKeys": return { ...state, userKeys: action.userKeys };
     case "liveCall":
       return { ...state, liveCall: action.call, liveCallVersion: state.liveCallVersion + 1 };
     case "liveCallLookup":
@@ -1981,7 +1982,7 @@ export const initialState: AppState = {
   groups: [],
   sections: [],
   instances: [],
-  config: null,
+  config: null, userKeys: null,
   liveCall: null,
   liveCallVersion: 0,
   liveCallLookupSeq: 0,
@@ -3108,7 +3109,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let alive = true;
-    type PeripheralKey = "instances" | "config" | "routines" | "webhooks" | "notifications";
+    type PeripheralKey = "instances" | "config" | "userKeys" | "routines" | "webhooks" | "notifications";
     type PeripheralPart = {
       key: PeripheralKey;
       request: () => Promise<() => void>;
@@ -3136,13 +3137,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           return () => rawDispatch({ type: "instances", instances });
         },
       },
-      {
-        key: "config",
-        request: async () => {
-          const config = await api("/api/config");
-          return () => rawDispatch({ type: "configStatus", config });
-        },
-      },
+      { key: "config", request: async () => { const config = await api("/api/config"); return () => rawDispatch({ type: "configStatus", config }); } },
+      { key: "userKeys", request: async () => { const userKeys = await api("/api/user-keys").catch(() => ({ personal: false as const })); return () => rawDispatch({ type: "userKeys", userKeys }); } },
       {
         key: "routines",
         request: async () => {

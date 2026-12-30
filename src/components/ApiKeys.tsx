@@ -1,7 +1,7 @@
 // Security: secrets are write-only; GET /api/config returns configured flags, never values.
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, CircleHelp, ExternalLink, Loader2, TriangleAlert } from "lucide-react";
-import { api, useStore, type ConfigStatus } from "@/state/store";
+import { api, useStore, type ConfigStatus, type PersonalKeyProvider, type UserKeysStatus } from "@/state/store";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
 import { t } from "@/lib/i18n";
@@ -285,6 +285,10 @@ export function looksLikeKey(value: string): boolean {
   return value.length > 0 && !/\s/.test(value);
 }
 
+const PERSONAL_KEY_SECTIONS = new Set<ConfigSection>([
+  "anthropic", "openai", "openrouter", "openaiCompat", "gemini", "xai", "mistral", "cerebras", "groq", "meta",
+]);
+
 export function ApiKeyRow({
   section,
   onSaved,
@@ -296,7 +300,7 @@ export function ApiKeyRow({
   testProvider?: TestableProvider;
   via?: KeyVia;
 }) {
-  const { state, dispatch } = useStore();
+  const { state, dispatch, refreshInstances } = useStore();
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -307,9 +311,12 @@ export function ApiKeyRow({
   const savingRef = useRef(false);
   const saveAfterPaste = useRef(false);
 
-  const configured = state.config ? SECTIONS[section].flag(state.config) : false;
-  const included = state.config ? SECTIONS[section].included?.(state.config) === true : false;
-  const ownKey = state.config ? (SECTIONS[section].ownKey ?? SECTIONS[section].flag)(state.config) : false;
+  const personalMode = state.userKeys?.personal === true && PERSONAL_KEY_SECTIONS.has(section);
+  const configured = personalMode
+    ? (state.userKeys?.personal ? (state.userKeys.keys[section as PersonalKeyProvider]?.configured ?? false) : false)
+    : (state.config ? SECTIONS[section].flag(state.config) : false);
+  const included = personalMode ? false : (state.config ? SECTIONS[section].included?.(state.config) === true : false);
+  const ownKey = personalMode ? configured : (state.config ? (SECTIONS[section].ownKey ?? SECTIONS[section].flag)(state.config) : false);
   const clearing = !value.trim() && configured;
   const credential = credentialCopy(section);
 
@@ -319,7 +326,10 @@ export function ApiKeyRow({
     setVerdict(null);
     const generation = ++testGeneration.current;
     try {
-      const result = await api("/api/keys/test", { method: "POST", body: JSON.stringify({ provider: testProvider }) });
+      const result = await api(personalMode ? "/api/user-keys/test" : "/api/keys/test", {
+        method: "POST",
+        body: JSON.stringify({ provider: testProvider }),
+      });
       if (generation !== testGeneration.current) return keyTestResult(result);
       if (result.check === "treg") {
         setVerdict(tregVerdict(result));
@@ -355,6 +365,30 @@ export function ApiKeyRow({
     testGeneration.current++;
     setVerdict(null);
     const electronSlot = desktopCredentialSlot(section);
+    if (personalMode) {
+      api("/api/user-keys", {
+        method: "PUT",
+        body: JSON.stringify({ keys: { [section]: next } }),
+      })
+        .then((status: UserKeysStatus) => {
+          dispatch({ type: "userKeys", userKeys: status });
+          setValue("");
+          const nowConfigured = status.personal ? (status.keys[section as PersonalKeyProvider]?.configured ?? false) : false;
+          onSaved?.(nowConfigured);
+          void refreshInstances?.();
+          const provider = SECTION_PROVIDER[section];
+          if (!next) {
+            if (ownKey) keyRemoved(provider, via);
+          } else if (testProvider && nowConfigured) void test().then((result) => keySaved(provider, via, result));
+          else keySaved(provider, via, savedKeyResult(provider));
+        })
+        .catch((e) => {
+          setError(e.message);
+          if (next) keySaved(SECTION_PROVIDER[section], via, keySaveFailure(e));
+        })
+        .finally(() => { savingRef.current = false; setSaving(false); });
+      return;
+    }
     const request = window.ogb?.setCredential && electronSlot
       ? window.ogb.setCredential(electronSlot, next)
       : api("/api/config", {
@@ -677,8 +711,9 @@ export function VpsConnection() {
 }
 
 export function OpenAiCompatUrl() {
-  const { state, dispatch } = useStore();
-  const saved = state.config?.openaiCompat?.url ?? "";
+  const { state, dispatch, refreshInstances } = useStore();
+  const personalCompat = state.userKeys?.personal === true;
+  const saved = state.userKeys?.personal ? state.userKeys.openaiCompatUrl : (state.config?.openaiCompat?.url ?? "");
   const [value, setValue] = useState(saved);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -691,6 +726,16 @@ export function OpenAiCompatUrl() {
     savingRef.current = true;
     setSaving(true);
     setError(null);
+    if (personalCompat) {
+      api("/api/user-keys", { method: "PUT", body: JSON.stringify({ openaiCompatUrl: value.trim() }) })
+        .then((status: UserKeysStatus) => {
+          dispatch({ type: "userKeys", userKeys: status });
+          void refreshInstances?.();
+        })
+        .catch((e) => setError(e.message))
+        .finally(() => { savingRef.current = false; setSaving(false); });
+      return;
+    }
     api("/api/config", { method: "PUT", body: JSON.stringify({ openaiCompat: { url: value.trim() } }) })
       .then((status: ConfigStatus) => dispatch({ type: "configStatus", config: status }))
       .catch((e) => setError(e.message))

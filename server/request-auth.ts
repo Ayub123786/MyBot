@@ -350,6 +350,9 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["GET"], path: /^\/api\/today$/ },
   // configured-or-not booleans; the handler strips the few identifying fields for clients
   { methods: ["GET"], path: /^\/api\/config$/ },
+  // a person's own personal API keys (strictly isolated to the signed-in caller)
+  { methods: ["GET", "PUT"], path: /^\/api\/user-keys$/ },
+  { methods: ["POST"], path: /^\/api\/user-keys\/test$/ },
   // a person's own "About you" on a Team Cloud
   { methods: ["GET", "PUT"], path: /^\/api\/me$/ },
   // a Team Cloud's member moving a bot of their own in: it answers with a sign-in for that one bot

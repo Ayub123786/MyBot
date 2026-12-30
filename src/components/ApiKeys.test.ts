@@ -173,3 +173,47 @@ describe("desktop credential slots", () => {
     expect(desktopCredentialSlot("openai")).toBeUndefined();
   });
 });
+
+describe("per-user personal API keys", () => {
+  it("reads configured status strictly from state.userKeys when personal mode is active", () => {
+    vi.spyOn(store, "useStore").mockReturnValue({
+      state: {
+        ...store.initialState,
+        config: {
+          ...store.initialState.config,
+          gemini: { configured: true },
+          openai: { configured: true },
+        } as unknown as store.ConfigStatus,
+        userKeys: {
+          personal: true,
+          owner: "email:ayub@example.com",
+          email: "ayub@example.com",
+          keys: {
+            anthropic: { configured: false },
+            openai: { configured: false },
+            openrouter: { configured: false },
+            openaiCompat: { configured: false },
+            gemini: { configured: true },
+            xai: { configured: false },
+            mistral: { configured: false },
+            cerebras: { configured: false },
+            groq: { configured: false },
+            meta: { configured: false },
+          },
+          openaiCompatUrl: "https://api.groq.com/openai/v1",
+        },
+      },
+      dispatch: vi.fn(),
+      flushBotPatches: vi.fn(),
+      refreshInstances: vi.fn(),
+      refreshModels: vi.fn(),
+    });
+    const geminiHtml = render(createElement(ApiKeyRow, { section: "gemini", testProvider: "gemini" }));
+    const openaiHtml = render(createElement(ApiKeyRow, { section: "openai", testProvider: "openai" }));
+    expect(geminiHtml).toContain("Configured");
+    expect(openaiHtml).not.toContain("Configured");
+
+    const compatUrlHtml = render(createElement(OpenAiCompatUrl));
+    expect(compatUrlHtml).toContain('value="https://api.groq.com/openai/v1"');
+  });
+});
