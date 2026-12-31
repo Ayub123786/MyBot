@@ -259,7 +259,7 @@ export class UserKeyStore {
     fetchCatalog: (input: { provider: PersonalKeyProvider; key: string; url: string }) => Promise<ModelCatalog | null>,
     options: { readCompatBaseUrl?: () => string; provider?: PersonalKeyProvider; force?: boolean } = {},
   ): Promise<void> {
-    const targets: PersonalKeyProvider[] = options.provider ? [options.provider] : ["gemini", "openai", "openrouter", "openaiCompat"];
+    const targets: PersonalKeyProvider[] = options.provider ? [options.provider] : [...PERSONAL_KEY_PROVIDERS];
     await Promise.all(targets.map(async (provider) => {
       const key = this.keyFor(owner, provider);
       if (!key) return;

@@ -138,14 +138,13 @@ export function createUserKeyRoutes(deps: UserKeyRouteDeps): RouteHandler {
         }
       }
       const verdict = await checkProviderKey({ provider, key, url });
+      if (verdict.ok && fetchCatalog) {
+        await userKeys.refreshCatalogs(owner, fetchCatalog, { readCompatBaseUrl, provider, force: true });
+      }
       if (provider !== "anthropic") {
         const checkedUrl = providerBaseUrl(provider, url);
-        if (verdict.ok) {
-          noteKeyAccepted(checkedUrl, key);
-          if (fetchCatalog) await userKeys.refreshCatalogs(owner, fetchCatalog, { readCompatBaseUrl, provider, force: true });
-        } else if (verdict.reason === "rejected") {
-          noteKeyRejected(checkedUrl, key);
-        }
+        if (verdict.ok) noteKeyAccepted(checkedUrl, key);
+        else if (verdict.reason === "rejected") noteKeyRejected(checkedUrl, key);
       }
       return json(res, 200, verdict);
     }

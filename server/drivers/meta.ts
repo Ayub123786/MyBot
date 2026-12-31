@@ -50,6 +50,49 @@ function wonderModel(options: ModelCatalog["options"]): string | undefined {
     .sort((a, b) => Number(/full/i.test(a)) - Number(/full/i.test(b)))[0];
 }
 
+const KNOWN_META_MODELS = new Map(DEFAULT_MODELS.options.map((option) => [option.id, option]));
+
+function withConfiguredMetaModel(options: ModelCatalog["options"], configuredModel?: string): ModelCatalog {
+  const preferred = configuredModel ?? wonderModel(options) ?? DEFAULT_MODELS.default;
+  if (configuredModel && !options.some((option) => option.id === configuredModel)) {
+    options = [{ id: configuredModel, label: museLabel(configuredModel) }, ...options];
+  }
+  return { default: options.some((option) => option.id === preferred) ? preferred : options[0].id, options };
+}
+
+export async function fetchMetaCatalog(
+  url: string,
+  apiKey: string,
+  configuredModel?: string,
+): Promise<ModelCatalog | null> {
+  if (!apiKey) return null;
+  try {
+    const response = await fetch(`${url.replace(/\/+$/, "")}/models`, {
+      headers: { authorization: `Bearer ${apiKey}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) return null;
+    const rows = z.object({ data: z.array(z.unknown()) }).parse(await response.json()).data;
+    const options: ModelCatalog["options"] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const parsed = modelCard.safeParse(row);
+      if (!parsed.success || NON_CHAT_MODELS.test(parsed.data.id) || seen.has(parsed.data.id)) continue;
+      const { id } = parsed.data;
+      seen.add(id);
+      options.push(KNOWN_META_MODELS.get(id) ?? {
+        id,
+        label: museLabel(id),
+        ...(/^muse-(?:spark|wonder)/i.test(id) ? { contextWindow: MUSE_CONTEXT_WINDOW } : {}),
+      });
+    }
+    return options.length ? withConfiguredMetaModel(options, configuredModel) : null;
+  } catch {
+    return null;
+  }
+}
+
 export const MetaDriver: ProviderDriver<MetaConfig> = {
   driverKind: "meta",
   metadata: { displayName: "Meta Muse (API)", supportsMultipleInstances: true, access: "api" },
@@ -66,36 +109,10 @@ export const MetaDriver: ProviderDriver<MetaConfig> = {
       // A custom host must bring its own credential; the workspace key goes only to its configured endpoint.
     const apiKey = (input.environment.META_API_KEY ??
       (config.url === DEFAULT_URL ? process.env.META_API_KEY : undefined) ?? "").trim();
-    const known = new Map(DEFAULT_MODELS.options.map(option => [option.id, option]));
-    const withConfiguredModel = (options: ModelCatalog["options"]): ModelCatalog => {
-      const preferred = config.model ?? wonderModel(options) ?? DEFAULT_MODELS.default;
-      if (config.model && !options.some(option => option.id === config.model)) {
-        options = [{ id: config.model, label: museLabel(config.model) }, ...options];
-      }
-      return { default: options.some(option => option.id === preferred) ? preferred : options[0].id, options };
-    };
-    let catalog = withConfiguredModel(DEFAULT_MODELS.options);
+    let catalog = withConfiguredMetaModel([...DEFAULT_MODELS.options], config.model);
     const refreshModels = async () => {
-      if (!apiKey) return;
-      try {
-        const response = await fetch(`${config.url}/models`, {
-          headers: { authorization: `Bearer ${apiKey}` }, redirect: "error",
-          signal: AbortSignal.timeout(8_000),
-        });
-        if (!response.ok) return;
-        const rows = z.object({ data: z.array(z.unknown()) }).parse(await response.json()).data;
-        const options: ModelCatalog["options"] = [];
-        const seen = new Set<string>();
-        for (const row of rows) {
-          const parsed = modelCard.safeParse(row);
-          if (!parsed.success || NON_CHAT_MODELS.test(parsed.data.id) || seen.has(parsed.data.id)) continue;
-          const { id } = parsed.data;
-          seen.add(id);
-          options.push(known.get(id) ?? { id, label: museLabel(id),
-            ...(/^muse-(?:spark|wonder)/i.test(id) ? { contextWindow: MUSE_CONTEXT_WINDOW } : {}) });
-        }
-        if (options.length) catalog = withConfiguredModel(options);
-      } catch {}
+      const next = await fetchMetaCatalog(config.url, apiKey, config.model);
+      if (next) catalog = next;
     };
     if (apiKey) void refreshModels();
     return createOpenAIChatRuntime({

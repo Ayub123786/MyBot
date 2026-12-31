@@ -139,6 +139,30 @@ describe("UserKeyStore & owner isolation", () => {
     });
     expect((store.projectInstances(bobOwner, instances)[0] as { models?: unknown }).models).toBeUndefined();
 
+    // Refreshing also covers anthropic, xai, mistral, cerebras, groq, and meta when a personal key is saved.
+    const extraStore = new UserKeyStore(makeTempDir());
+    extraStore.update(aliceOwner, { keys: { anthropic: "sk-ant-alice", xai: "xai-alice", mistral: "mis-alice", cerebras: "cer-alice", groq: "gsk-alice", meta: "meta-alice" } });
+    await extraStore.refreshCatalogs(aliceOwner, async ({ provider }) => ({
+      default: `${provider}-live-default`,
+      options: [{ id: `${provider}-live-default`, label: `${provider} Live` }],
+    }));
+    const expanded = extraStore.projectInstances(aliceOwner, [
+      { instanceId: "claudeApi", driverKind: "claudeAgent", snapshot: { state: "unavailable" } },
+      { instanceId: "xaiApi", driverKind: "grok", snapshot: { state: "unavailable" } },
+      { instanceId: "mistral", driverKind: "mistral", snapshot: { state: "unavailable" } },
+      { instanceId: "cerebras", driverKind: "cerebras", snapshot: { state: "unavailable" } },
+      { instanceId: "groq", driverKind: "groq", snapshot: { state: "unavailable" } },
+      { instanceId: "meta", driverKind: "meta", snapshot: { state: "unavailable" } },
+    ]) as Array<{ instanceId: string; models?: { default: string } }>;
+    expect(expanded.map((row) => [row.instanceId, row.models?.default])).toEqual([
+      ["claudeApi", "anthropic-live-default"],
+      ["xaiApi", "xai-live-default"],
+      ["mistral", "mistral-live-default"],
+      ["cerebras", "cerebras-live-default"],
+      ["groq", "groq-live-default"],
+      ["meta", "meta-live-default"],
+    ]);
+
     // Reload from disk verifies durability.
     const reloaded = new UserKeyStore(dir);
     expect(reloaded.keyFor(aliceOwner, "gemini")).toBe("AIza-alice-secret-1");

@@ -37,6 +37,45 @@ const modelCard = z.object({
 // /models also lists speech and safety models, which cannot answer a chat turn.
 const NON_CHAT_MODELS = /^(?:whisper|distil-whisper|playai-tts|canopylabs\/orpheus|meta-llama\/llama-(?:guard|prompt-guard))/i;
 
+const KNOWN_GROQ_MODELS = new Map(DEFAULT_MODELS.options.map((option) => [option.id, option]));
+
+function withConfiguredGroqModel(options: ModelCatalog["options"], preferredModel?: string): ModelCatalog {
+  const preferred = preferredModel ?? DEFAULT_MODELS.default;
+  if (preferredModel && !options.some((option) => option.id === preferredModel)) {
+    options = [{ id: preferredModel, label: preferredModel }, ...options];
+  }
+  return { default: options.some((option) => option.id === preferred) ? preferred : options[0].id, options };
+}
+
+export async function fetchGroqCatalog(
+  url: string,
+  apiKey: string,
+  configuredModel?: string,
+): Promise<ModelCatalog | null> {
+  if (!apiKey) return null;
+  try {
+    const response = await fetch(`${url.replace(/\/+$/, "")}/models`, {
+      headers: { authorization: `Bearer ${apiKey}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) return null;
+    const rows = z.object({ data: z.array(z.unknown()) }).parse(await response.json()).data;
+    const options: ModelCatalog["options"] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const parsed = modelCard.safeParse(row);
+      if (!parsed.success || parsed.data.active === false || NON_CHAT_MODELS.test(parsed.data.id) || seen.has(parsed.data.id)) continue;
+      const { id, context_window } = parsed.data;
+      seen.add(id);
+      options.push({ ...(KNOWN_GROQ_MODELS.get(id) ?? { id, label: id }), ...(context_window ? { contextWindow: context_window } : {}) });
+    }
+    return options.length ? withConfiguredGroqModel(options, configuredModel) : null;
+  } catch {
+    return null;
+  }
+}
+
 export const GroqDriver: ProviderDriver<GroqConfig> = {
   driverKind: "groq",
   metadata: { displayName: "Groq (API)", supportsMultipleInstances: true, access: "api" },
@@ -53,35 +92,10 @@ export const GroqDriver: ProviderDriver<GroqConfig> = {
       // A custom host must bring its own credential; the workspace key goes only to its configured endpoint.
     const apiKey = (input.environment.GROQ_API_KEY ??
       (config.url === DEFAULT_URL ? process.env.GROQ_API_KEY : undefined) ?? "").trim();
-    const known = new Map(DEFAULT_MODELS.options.map(option => [option.id, option]));
-    const withConfiguredModel = (options: ModelCatalog["options"]): ModelCatalog => {
-      const preferred = config.model ?? DEFAULT_MODELS.default;
-      if (config.model && !options.some(option => option.id === config.model)) {
-        options = [{ id: config.model, label: config.model }, ...options];
-      }
-      return { default: options.some(option => option.id === preferred) ? preferred : options[0].id, options };
-    };
-    let catalog = withConfiguredModel(DEFAULT_MODELS.options);
+    let catalog = withConfiguredGroqModel([...DEFAULT_MODELS.options], config.model);
     const refreshModels = async () => {
-      if (!apiKey) return;
-      try {
-        const response = await fetch(`${config.url}/models`, {
-          headers: { authorization: `Bearer ${apiKey}` }, redirect: "error",
-          signal: AbortSignal.timeout(8_000),
-        });
-        if (!response.ok) return;
-        const rows = z.object({ data: z.array(z.unknown()) }).parse(await response.json()).data;
-        const options: ModelCatalog["options"] = [];
-        const seen = new Set<string>();
-        for (const row of rows) {
-          const parsed = modelCard.safeParse(row);
-          if (!parsed.success || parsed.data.active === false || NON_CHAT_MODELS.test(parsed.data.id) || seen.has(parsed.data.id)) continue;
-          const { id, context_window } = parsed.data;
-          seen.add(id);
-          options.push({ ...(known.get(id) ?? { id, label: id }), ...(context_window ? { contextWindow: context_window } : {}) });
-        }
-        if (options.length) catalog = withConfiguredModel(options);
-      } catch {}
+      const next = await fetchGroqCatalog(config.url, apiKey, config.model);
+      if (next) catalog = next;
     };
     if (apiKey) void refreshModels();
     return createOpenAIChatRuntime({

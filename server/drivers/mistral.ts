@@ -44,6 +44,51 @@ function contentText(content: unknown): string {
   return content.map((chunk) => chunk?.type === "text" && typeof chunk.text === "string" ? chunk.text : "").join("");
 }
 
+function withConfiguredMistralModel(options: ModelCatalog["options"], preferredModel?: string): ModelCatalog {
+  const preferred = preferredModel ?? DEFAULT_MODELS.default;
+  if (preferredModel && !options.some((option) => option.id === preferredModel)) {
+    options = [{ id: preferredModel, label: preferredModel }, ...options];
+  }
+  return { default: options.some((option) => option.id === preferred) ? preferred : options[0].id, options };
+}
+
+export async function fetchMistralCatalog(
+  url: string,
+  apiKey: string,
+  configuredModel?: string,
+): Promise<ModelCatalog | null> {
+  if (!apiKey) return null;
+  try {
+    const response = await fetch(`${url.replace(/\/+$/, "")}/models`, {
+      headers: { authorization: `Bearer ${apiKey}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) return null;
+    const json: unknown = await response.json();
+    const rows = Array.isArray(json) ? json : z.object({ data: z.array(z.unknown()) }).parse(json).data;
+    const options: ModelCatalog["options"] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const parsed = modelCard.safeParse(row);
+      if (!parsed.success || parsed.data.archived || parsed.data.capabilities?.completion_chat === false) continue;
+      const card = parsed.data;
+      for (const id of [card.id, ...(card.aliases ?? [])]) {
+        if (!id.trim() || seen.has(id)) continue;
+        seen.add(id);
+        options.push({
+          id,
+          label: id === card.id ? card.name?.trim() || id : id,
+          ...(card.max_context_length ? { contextWindow: card.max_context_length } : {}),
+        });
+      }
+    }
+    return options.length ? withConfiguredMistralModel(options, configuredModel) : null;
+  } catch {
+    return null;
+  }
+}
+
 export const MistralDriver: ProviderDriver<MistralConfig> = {
   driverKind: "mistral",
   metadata: { displayName: "Mistral (API)", supportsMultipleInstances: true, access: "api" },
@@ -58,40 +103,10 @@ export const MistralDriver: ProviderDriver<MistralConfig> = {
   async create(input) {
     const { config } = input;
     const apiKey = (input.environment.MISTRAL_API_KEY ?? process.env.MISTRAL_API_KEY ?? "").trim();
-    const withConfiguredModel = (options: ModelCatalog["options"]): ModelCatalog => {
-      const preferred = config.model ?? DEFAULT_MODELS.default;
-      if (config.model && !options.some((option) => option.id === config.model)) {
-        options = [{ id: config.model, label: config.model }, ...options];
-      }
-      return { default: options.some((option) => option.id === preferred) ? preferred : options[0].id, options };
-    };
-    let catalog = withConfiguredModel(DEFAULT_MODELS.options);
+    let catalog = withConfiguredMistralModel([...DEFAULT_MODELS.options], config.model);
     const refreshModels = async () => {
-      if (!apiKey) return;
-      try {
-        const response = await fetch(`${config.url}/models`, {
-          headers: { authorization: `Bearer ${apiKey}` },
-          redirect: "error",
-          signal: AbortSignal.timeout(8_000),
-        });
-        if (!response.ok) return;
-        const json: unknown = await response.json();
-        const rows = Array.isArray(json) ? json : z.object({ data: z.array(z.unknown()) }).parse(json).data;
-        const options: ModelCatalog["options"] = [];
-        const seen = new Set<string>();
-        for (const row of rows) {
-          const parsed = modelCard.safeParse(row);
-          if (!parsed.success || parsed.data.archived || parsed.data.capabilities?.completion_chat === false) continue;
-          const card = parsed.data;
-          for (const id of [card.id, ...(card.aliases ?? [])]) {
-            if (!id.trim() || seen.has(id)) continue;
-            seen.add(id);
-            options.push({ id, label: id === card.id ? card.name?.trim() || id : id,
-              ...(card.max_context_length ? { contextWindow: card.max_context_length } : {}) });
-          }
-        }
-        if (options.length) catalog = withConfiguredModel(options);
-      } catch {}
+      const next = await fetchMistralCatalog(config.url, apiKey, config.model);
+      if (next) catalog = next;
     };
     if (apiKey) void refreshModels();
     return createOpenAIChatRuntime({

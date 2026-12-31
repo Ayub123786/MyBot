@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordEvents } from "../testing/events.ts";
 import { buildTurnContext, replaysNatively } from "../turn-context.ts";
 import { instanceConfigs } from "../config.ts";
-import { OpenAICompatDriver } from "./openai-compat.ts";
+import { fetchPersonalCatalog, OpenAICompatDriver } from "./openai-compat.ts";
 
 describe("OpenAICompatDriver", () => {
   const savedUrl = process.env.OPENAI_COMPAT_URL;
@@ -1089,4 +1089,71 @@ it("openai-compat preserves an explicit tools-off connection and rejects ambiguo
   expect(OpenAICompatDriver.decodeConfig({ tools: false })).toMatchObject({ tools: false });
   expect(OpenAICompatDriver.decodeConfig({ tools: true })).toMatchObject({ tools: true });
   expect(() => OpenAICompatDriver.decodeConfig({ tools: "false" })).toThrow("tools must be a boolean");
+});
+
+describe("fetchPersonalCatalog across all LLM providers", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("fetches live model catalogs for anthropic, xai, mistral, cerebras, groq, and meta", async () => {
+    const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const headers: Record<string, string> = {};
+      new Headers(init?.headers).forEach((value, name) => { headers[name] = value; });
+      seen.push({ url, headers });
+      if (url.startsWith("https://api.anthropic.com/")) {
+        return Response.json({ data: [
+          { id: "claude-opus-4-6", display_name: "Claude Opus 4.6" },
+          { id: "claude-sonnet-4-6", display_name: "Claude Sonnet 4.6" },
+        ] });
+      }
+      if (url.startsWith("https://api.x.ai/")) {
+        return Response.json({ data: [{ id: "grok-4.7" }, { id: "grok-2-image" }, { id: "grok-4-fast-reasoning" }] });
+      }
+      if (url.startsWith("https://api.mistral.ai/")) {
+        return Response.json({ data: [{ id: "mistral-large-latest", name: "Mistral Large" }] });
+      }
+      if (url.startsWith("https://api.cerebras.ai/")) {
+        return Response.json({ data: [{ id: "gpt-oss-120b" }, { id: "qwen-3-235b" }] });
+      }
+      if (url.startsWith("https://api.groq.com/")) {
+        return Response.json({ data: [{ id: "llama-3.3-70b-versatile", context_window: 131072 }, { id: "whisper-large-v3" }] });
+      }
+      if (url.startsWith("https://api.meta.ai/")) {
+        return Response.json({ data: [{ id: "muse-spark-1.3" }] });
+      }
+      return new Response("not found", { status: 404 });
+    }));
+
+    const anthropic = await fetchPersonalCatalog({ provider: "anthropic", key: "sk-ant-1", url: "https://api.anthropic.com" });
+    expect(anthropic).toEqual({
+      default: "claude-sonnet-4-6",
+      options: [
+        { id: "claude-opus-4-6", label: "Claude Opus 4.6" },
+        { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
+      ],
+    });
+    expect(seen[0]).toMatchObject({
+      url: "https://api.anthropic.com/v1/models",
+      headers: { "x-api-key": "sk-ant-1", "anthropic-version": "2023-06-01" },
+    });
+
+    const xai = await fetchPersonalCatalog({ provider: "xai", key: "xai-1", url: "https://api.x.ai/v1" });
+    expect(xai?.options.map((o) => o.id)).toEqual(["grok-4.7", "grok-4-fast-reasoning"]);
+    expect(xai?.default).toBe("grok-4.7");
+
+    const mistral = await fetchPersonalCatalog({ provider: "mistral", key: "mis-1", url: "https://api.mistral.ai/v1" });
+    expect(mistral?.options.map((o) => o.id)).toEqual(["mistral-large-latest"]);
+
+    const cerebras = await fetchPersonalCatalog({ provider: "cerebras", key: "cer-1", url: "https://api.cerebras.ai/v1" });
+    expect(cerebras?.options.map((o) => o.id)).toEqual(["gpt-oss-120b", "qwen-3-235b"]);
+
+    const groq = await fetchPersonalCatalog({ provider: "groq", key: "gsk-1", url: "https://api.groq.com/openai/v1" });
+    expect(groq?.options).toEqual([{ id: "llama-3.3-70b-versatile", label: "llama-3.3-70b-versatile", contextWindow: 131072 }]);
+
+    const meta = await fetchPersonalCatalog({ provider: "meta", key: "meta-1", url: "https://api.meta.ai/v1" });
+    expect(meta?.options.map((o) => o.id)).toEqual(["muse-spark-1.3"]);
+  });
 });

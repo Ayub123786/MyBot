@@ -1,6 +1,11 @@
 // Transcript-replay driver for OpenRouter, Groq, Together, llama.cpp, and
 // other endpoints that speak the OpenAI chat-completions contract.
 import type { ModelCatalog, ProviderDriver } from "../contracts.ts";
+import { fetchCerebrasCatalog } from "./cerebras.ts";
+import { fetchGrokCatalog } from "./grok.ts";
+import { fetchGroqCatalog } from "./groq.ts";
+import { fetchMetaCatalog } from "./meta.ts";
+import { fetchMistralCatalog } from "./mistral.ts";
 import { createOpenAIChatRuntime } from "./openai-chat.ts";
 import {
   freeDefault, freeFallbackCatalog, freeLabel, freeToolModels, freeToolsFirst, isOpenRouterOrigin, openRouterFreeTier,
@@ -135,17 +140,64 @@ export async function fetchOpenAICompatCatalog(input: {
   }
 }
 
+function formatAnthropicLabel(id: string): string {
+  return id
+    .replace(/-\d{8}$/, "")
+    .split("-")
+    .map((part) => (/^\d+$/.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1)))
+    .join(" ");
+}
+
+export async function fetchAnthropicCatalog(url: string, apiKey: string): Promise<ModelCatalog | null> {
+  if (!apiKey) return null;
+  const root = url.replace(/\/+$/, "");
+  const modelsUrl = root.endsWith("/v1") ? `${root}/models` : `${root}/v1/models`;
+  try {
+    const response = await fetch(modelsUrl, {
+      headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+      redirect: "error",
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) return null;
+    const json = (await response.json()) as { data?: Array<{ id?: unknown; display_name?: unknown }> };
+    const rows = Array.isArray(json?.data) ? json.data : [];
+    const options: ModelCatalog["options"] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const id = typeof row?.id === "string" ? row.id.trim() : "";
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const label = typeof row.display_name === "string" && row.display_name.trim()
+        ? row.display_name.trim()
+        : formatAnthropicLabel(id);
+      options.push({ id, label });
+    }
+    if (!options.length) return null;
+    const preferred = options.find((option) => /^claude-sonnet-/i.test(option.id))?.id ?? options[0].id;
+    return { default: preferred, options };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchPersonalCatalog(input: {
   provider: string;
   key: string;
   url: string;
 }): Promise<ModelCatalog | null> {
-  if (input.provider === "gemini") return fetchOpenAICompatCatalog({ url: input.url, apiKey: input.key, catalog: "gemini" });
-  if (input.provider === "openai") return fetchOpenAICompatCatalog({ url: input.url, apiKey: input.key, catalog: "openai" });
-  if (input.provider === "openrouter" || input.provider === "openaiCompat") {
-    return fetchOpenAICompatCatalog({ url: input.url, apiKey: input.key });
+  switch (input.provider) {
+    case "gemini": return fetchOpenAICompatCatalog({ url: input.url, apiKey: input.key, catalog: "gemini" });
+    case "openai": return fetchOpenAICompatCatalog({ url: input.url, apiKey: input.key, catalog: "openai" });
+    case "openrouter":
+    case "openaiCompat": return fetchOpenAICompatCatalog({ url: input.url, apiKey: input.key });
+    case "anthropic": return fetchAnthropicCatalog(input.url, input.key);
+    case "xai": return fetchGrokCatalog(input.url, input.key);
+    case "mistral": return fetchMistralCatalog(input.url, input.key);
+    case "cerebras": return fetchCerebrasCatalog(input.url, input.key);
+    case "groq": return fetchGroqCatalog(input.url, input.key);
+    case "meta": return fetchMetaCatalog(input.url, input.key);
+    default: return null;
   }
-  return null;
 }
 
 export interface OpenAICompatConfig {

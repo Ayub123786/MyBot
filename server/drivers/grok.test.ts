@@ -214,3 +214,25 @@ it("grok preserves an explicit tools-off connection and rejects ambiguous flags"
   expect(GrokDriver.decodeConfig({ tools: true })).toMatchObject({ tools: true });
   expect(() => GrokDriver.decodeConfig({ tools: "false" })).toThrow("tools must be a boolean");
 });
+
+it("grok refreshes live chat models from /models and excludes image models", async () => {
+  const prev = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ data: [{ id: "grok-4.7" }, { id: "grok-2-image" }, { id: "grok-4-reasoning" }] }), { status: 200 })
+  ) as typeof fetch;
+  try {
+    const inst = await GrokDriver.create({
+      instanceId: "grok-refresh",
+      displayName: "Grok",
+      enabled: true,
+      environment: { XAI_API_KEY: "xai-key" },
+      config: { url: "https://fake.xai.invalid/v1", apiKeyEnv: "XAI_API_KEY" },
+    });
+    await inst.refreshModels?.();
+    expect(inst.models.default).toBe("grok-4.7");
+    expect(inst.models.options.map((o) => o.id)).toEqual(["grok-4.7", "grok-4-reasoning"]);
+    await inst.dispose();
+  } finally {
+    globalThis.fetch = prev;
+  }
+});
