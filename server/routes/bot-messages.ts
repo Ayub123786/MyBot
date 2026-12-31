@@ -70,6 +70,9 @@ export interface BotMessageRouteDeps {
   usageTriggerFor(auth: RequestAuth): UsageTrigger;
   messageSender(auth: RequestAuth): ResolvedSender | undefined;
   cloudGuestSendRefusal(auth: RequestAuth, threadId: string): string | null;
+  resolvePersonalThread?(auth: RequestAuth, bot: BotRecord, threadId: string):
+    | { ok: true; threadId: string }
+    | { ok: false; status: number; error: string };
   cloudThreadRefusal(auth: RequestAuth, threadId: string): string | null;
   cardAnswerRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null;
   commandRememberRefusal(auth: RequestAuth, threadId: string, requestId: string, behavior: string): string | null;
@@ -135,7 +138,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
   const {
     store, registry, handoffs, phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
     desktopManaged: DESKTOP_MANAGED, cloudHome: _CLOUD_HOME, DirectSendRefused,
-    acceptDirectSend, directSendRefusal, startTurn, usageTriggerFor, messageSender, cloudGuestSendRefusal, cloudThreadRefusal,
+    acceptDirectSend, directSendRefusal, startTurn, usageTriggerFor, messageSender, cloudGuestSendRefusal, resolvePersonalThread, cloudThreadRefusal,
     cardAnswerRefusal, commandRememberRefusal, requestBehavior, requestedTaskBot, botForThread, threadBusy,
     botAtThreadCapacity, parksBehindCoordination, activeGroupTurnForBot, runningTurnInstance, engineSteersImages, resolveReplyTarget,
     turnSelection, policyModelRefusal, clearUnattended, drainQueuedSends, answeringCardAs, resolveAndSendTrust, resolveAndSendTeamSetup,
@@ -183,7 +186,10 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (body.threadId !== undefined && (typeof body.threadId !== "string" || !/^[\w-]+$/.test(body.threadId))) {
         return json(res, 400, { error: "threadId must be a task id" });
       }
-      const threadId = body.threadId ?? bot.threadId;
+      const rawThreadId = body.threadId ?? bot.threadId;
+      const personal = resolvePersonalThread?.(auth, bot, rawThreadId);
+      if (personal && !personal.ok) return json(res, personal.status, { error: personal.error });
+      const threadId = personal ? personal.threadId : rawThreadId;
       const notYours = cloudGuestSendRefusal(auth, threadId);
       if (notYours) return json(res, 403, { error: notYours });
       const onBehalfOf = guardedBody?.data?.onBehalfOf;

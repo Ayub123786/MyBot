@@ -28,6 +28,8 @@ export interface TaskRouteDeps {
     | "messagesFor" | "deleteTasks" | "deleteProject" | "createTask" | "createProject">;
   /** On a Cloud home only the owner changes how a bot asks for approval. */
   cloudHome: boolean;
+  /** When multi-user web sessions have private per-user chats (Google/Email web sign-in). */
+  personalChatsEnabled?: boolean;
   /** The desktop app owns this server, so a loopback caller is its owner. */
   desktopManaged: boolean;
   /** A shared company workspace: Full access comes only from its operator. */
@@ -186,11 +188,15 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler {
       if (body.projectId !== undefined && (typeof body.projectId !== "string" || !store.project(bot.id, body.projectId))) {
         return json(res, 400, { error: "projectId must belong to this bot" });
       }
-      const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, true, body.projectId, undefined, body.approvalMode, undefined, cwd);
+      const personalWeb = Boolean(deps.personalChatsEnabled && auth.kind === "session" && auth.session.email?.trim());
+      const task = store.createTask(bot.id, typeof body.title === "string" ? body.title : undefined, !personalWeb, body.projectId, undefined, body.approvalMode, undefined, cwd);
       if (!task) return json(res, 500, { error: "couldn't create that task" });
       // Who opened it decides who may answer its cards on a shared workspace.
       if (auth.kind === "session") threadStarters.set(task.threadId, actorKey(auth));
-      return json(res, 201, { bot: publicBot(store.bot(bot.id)!), task: wireTask(task, store.bot(bot.id)!.modelSelection) });
+      const updatedBot = store.bot(bot.id)!;
+      const responseBot = personalWeb ? { ...publicBot(updatedBot), threadId: task.threadId } : publicBot(updatedBot);
+      const responseTask = wireTask(task, updatedBot.modelSelection);
+      return json(res, 201, { bot: responseBot, task: personalWeb ? { ...responseTask, private: true as const } : responseTask });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/delete$/);
     if (m && method === "POST") {
@@ -221,15 +227,19 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler {
       const requestedMessages = url.searchParams.get("messages");
       const switchLimit = pageSize(requestedMessages);
       if (switchLimit === null) return json(res, 400, { error: "messages must be a non-negative whole number" });
-      const switched = store.switchTask(bot.id, m[2]);
+      const threadId = m[2]!;
+      const personalWeb = Boolean(deps.personalChatsEnabled && auth.kind === "session" && auth.session.email?.trim());
+      const switched = personalWeb
+        ? (bot.threadId === threadId || bot.tasks?.some((task) => task.threadId === threadId) ? bot : null)
+        : store.switchTask(bot.id, threadId);
       if (!switched) return json(res, 404, { error: "no such task" });
-      sawThread(m[2]);
+      sawThread(threadId);
       const wiredSwitch = wireBot(switched);
-      const switchedSettings = { ...wiredSwitch, tasks: wiredSwitch.tasks ?? [] };
+      const switchedSettings = { ...wiredSwitch, ...(personalWeb ? { threadId } : {}), tasks: wiredSwitch.tasks ?? [] };
       // "0": settings only; a positive page: that tail; omitted: the whole thread (search hits can be older than a page).
       const responseBot = requestedMessages === "0"
         ? switchedSettings
-        : { ...switchedSettings, ...messagePage(switched.threadId, switchLimit) };
+        : { ...switchedSettings, ...messagePage(threadId, switchLimit) };
       return json(res, 200, { bot: responseBot });
     }
     if (m && method === "PATCH") {

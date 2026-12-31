@@ -71,6 +71,7 @@ export interface Deal {
   valuation: string;
   status: "active" | "passed" | "invested";
   thesisAlignment: string;
+  owner?: string;
   channelId?: string;
   allowedModels?: string[];
   createdAt: string;
@@ -210,6 +211,7 @@ export function createDeal(input: {
   targetCheck?: string;
   valuation?: string;
   thesisAlignment?: string;
+  owner?: string;
   allowedModels?: string[];
 }): Deal {
   ensureDealsDir();
@@ -219,10 +221,7 @@ export function createDeal(input: {
     .replace(/^-|-$/g, "") || `deal-${randomUUID().slice(0, 8)}`;
   let id = slug;
   let counter = 2;
-  while (existsSync(dealDir(id))) {
-    id = `${slug}-${counter}`;
-    counter += 1;
-  }
+  while (existsSync(dealDir(id))) { id = `${slug}-${counter}`; counter += 1; }
 
   const now = new Date().toISOString();
   const deal: Deal = {
@@ -235,6 +234,7 @@ export function createDeal(input: {
     valuation: input.valuation?.trim() || "$25.0M Pre-Money",
     status: "active",
     thesisAlignment: input.thesisAlignment?.trim() || "High priority candidate",
+    ...(input.owner ? { owner: input.owner } : {}),
     channelId: `channel-deal-${id}`,
     allowedModels: input.allowedModels && input.allowedModels.length > 0 ? input.allowedModels : undefined,
     createdAt: now,

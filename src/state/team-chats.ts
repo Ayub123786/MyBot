@@ -13,17 +13,23 @@ import { readSessionState } from "@/lib/session";
 
 /** The team on screen, whether this person is a Member (no admin scope), and the conversations the server says they
  * opened: null anywhere but a team's Cloud. */
-export type TeamChats = { teamId: string; member: boolean; opened?: readonly string[] };
+export type TeamChats = { teamId: string; member: boolean; personal?: true; opened?: readonly string[] };
 
 type TaskLike = { threadId: string; createdAt?: number; updatedAt?: number; private?: unknown; routineRunId?: unknown; openedBy?: unknown; archivedAt?: unknown; closedBy?: unknown };
 type BotLike = { id: string; tasks?: TaskLike[] };
 
 let current: TeamChats | null = null;
+const listeners = new Set<() => void>();
 export function setTeamChats(next: TeamChats | null) {
   current = next;
+  for (const listener of listeners) listener();
 }
 export function teamChats(): TeamChats | null {
   return current;
+}
+export function subscribeTeamChats(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
 /** A conversation this page just made: the person's own, which the session it read before does not list yet. */
@@ -77,11 +83,12 @@ export function teamOfConfig(config: unknown): { id: string } | null {
 export function useTeamChats(config: unknown) {
   const teamId = teamOfConfig(config)?.id ?? null;
   useEffect(() => {
-    if (!teamId) { setTeamChats(null); return; }
-    setTeamChats({ teamId, member: false });
+    setTeamChats(teamId ? { teamId, member: false } : null);
     let alive = true;
     void readSessionState().then((session) => {
-      if (alive && session.kind === "session") setTeamChats({ teamId, member: !session.scopes.includes("admin"), opened: session.openedThreads ?? [] });
+      if (!alive || session.kind !== "session") return;
+      if (teamId) setTeamChats({ teamId, member: !session.scopes.includes("admin"), opened: session.openedThreads ?? [] });
+      else if (session.personalChats) setTeamChats({ teamId: "personal", member: false, personal: true, opened: session.openedThreads ?? [] });
     }).catch(() => {});
     return () => { alive = false; };
   }, [teamId]);

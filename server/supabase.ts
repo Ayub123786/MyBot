@@ -345,6 +345,18 @@ const SYSTEM_FILES: ReadonlyArray<{
       }
     },
   },
+  {
+    file: "thread-starters.json",
+    storagePath: "_system/thread-starters.json",
+    isValid: (text) => {
+      try {
+        const parsed = JSON.parse(text);
+        return Boolean(parsed && typeof parsed === "object" && !Array.isArray(parsed));
+      } catch {
+        return false;
+      }
+    },
+  },
 ];
 
 async function hydrateSystemFiles(client: SupabaseClient, dataDir: string, bucket: string): Promise<number> {
@@ -903,6 +915,10 @@ export function queueSupabaseConfigSync(rawConfigJson: string): void {
 
 export function queueSupabaseUserKeysSync(rawUserKeysJson: string): void {
   queueSystemFileSync("syncUserKeys", "_system/user-keys.json", rawUserKeysJson, "application/json");
+}
+
+export function queueSupabaseThreadStartersSync(rawThreadStartersJson: string): void {
+  queueSystemFileSync("syncThreadStarters", "_system/thread-starters.json", rawThreadStartersJson, "application/json");
 }
 
 export function queueSupabaseAuditSync(entry: Record<string, unknown>): void {

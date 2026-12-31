@@ -9,6 +9,7 @@ import { PASS, type RouteHandler } from "./table.ts";
 export interface GroupRouteDeps {
   store: Pick<Store, "bot" | "group" | "messagesFor" | "patchGroup">;
   cloudHome: boolean;
+  personalChatsEnabled?: boolean;
   /** A member may only put bots they can see in a room. */
   visibleFor(auth: RequestAuth): VisibleSet;
   actorKey(auth: RequestAuth & { kind: "session" }): string;
@@ -50,8 +51,8 @@ export function createGroupRoutes(deps: GroupRouteDeps): RouteHandler {
       const hiddenMember = Array.isArray(body?.memberIds) ? body.memberIds.find((id: unknown) => typeof id === "string" && store.bot(id) && !visible.bot(id)) : undefined;
       if (hiddenMember) return json(res, 400, { error: `unknown channel member: ${String(hiddenMember)}` });
       const group = createChannel(body);
-      // On a Cloud home whoever opens a room names it (cloudThreadRefusal).
-      if (CLOUD_HOME && auth.kind === "session") threadStarters.set(group.threadId, actorKey(auth));
+      // On a Cloud home or multi-user web deploy whoever opens a room owns it.
+      if ((CLOUD_HOME || deps.personalChatsEnabled) && auth.kind === "session") threadStarters.set(group.threadId, actorKey(auth));
       return json(res, 201, { group: { ...publicGroupState(group), messages: [] } });
     }
     m = path.match(/^\/api\/groups\/([\w-]+)\/setup$/);

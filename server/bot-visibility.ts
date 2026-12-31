@@ -185,7 +185,14 @@ export class VisibleSet {
     const group = this.groups.get(id);
     if (!group) return false;
     const members = group.memberIds.filter((member) => this.bots.has(member));
-    return members.length > 0 && members.every((member) => this.bot(member)) && viewerSees(this.viewer, group.audienceFloor);
+    if (members.length === 0 || !members.every((member) => this.bot(member)) || !viewerSees(this.viewer, group.audienceFloor)) return false;
+    if (this.audiences) {
+      const audience = this.audiences.of(group.threadId);
+      if (audience?.startsWith("member:") && !audienceIncludes(audience, { admin: false, person: this.audiences.person, seesRoom: () => true })) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** Conversations have audiences of their own (a Team Cloud): a bot's tasks are then filtered one by one. */
@@ -301,13 +308,22 @@ export interface FrameContext {
  * server alias: a member learns the default VPS alias only as configured-or-not, and a bot's own alias the same way. */
 export function memberBot<T extends object>(bot: T, visible: VisibleSet): T {
   if (visible.everything) return visible.member ? withoutServerAlias(bot) : bot;
-  const { visibility: _visibility, vpsAlias: _vpsAlias, ...rest } = bot as T & { visibility?: unknown; peers?: unknown; vpsAlias?: unknown; tasks?: unknown };
+  const { visibility: _visibility, vpsAlias: _vpsAlias, ...rest } = bot as T & { visibility?: unknown; peers?: unknown; vpsAlias?: unknown; tasks?: unknown; threadId?: unknown };
   const peers = Array.isArray(rest.peers) ? (rest.peers as unknown[]).filter((id): id is string => typeof id === "string" && visible.bot(id)) : undefined;
   // On a Team Cloud a member is sent only their own conversations with the bot, and the team's.
   const tasks = visible.filtersThreads && Array.isArray(rest.tasks)
     ? (rest.tasks as unknown[]).filter((task) => !task || typeof task !== "object" || typeof (task as { threadId?: unknown }).threadId !== "string" || visible.thread((task as { threadId: string }).threadId))
     : undefined;
-  return { ...rest, ...(peers ? { peers } : {}), ...(tasks ? { tasks } : {}) } as T;
+  const next = { ...rest, ...(peers ? { peers } : {}), ...(tasks ? { tasks } : {}) } as Record<string, unknown>;
+  if (visible.filtersThreads && typeof rest.threadId === "string" && !visible.thread(rest.threadId)) {
+    if (Array.isArray(next.messages)) next.messages = [];
+    delete next.activeLeafId;
+    delete next.hasMore;
+    next.busy = false;
+    delete next.runningTurnId;
+    delete next.lastError;
+  }
+  return next as T;
 }
 
 /** The SSH alias of the server a bot's VPS computer lives on: an admin's, like the default alias in config. */

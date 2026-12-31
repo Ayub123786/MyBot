@@ -15,6 +15,7 @@ import {
   listMessageFolder, messageAttachmentName, messageFileDisposition, messageFileDownloadName, messageFolderEntryName,
   messageImageTargetAt, messageReferencesFile, openMessageFile, openMessageFolderEntry, referencedFileName,
 } from "../message-file.ts";
+import { ownPersonalTask } from "../personal-chats.ts";
 import { resolveRequestAuth, type RequestAuth, type ResolveOptions } from "../request-auth.ts";
 import type { queuedSteerSnapshot } from "../steer-queue.ts";
 import type { BotRecord, GroupRecord, Message, Store } from "../store.ts";
@@ -51,6 +52,8 @@ export interface ThreadRouteDeps {
   messageFileRootsForThread(senderId: string, threadId: string): string[];
   viewerFor(auth: RequestAuth): Viewer;
   visibleTo(viewer: Viewer): VisibleSet;
+  personalViewer?(auth: RequestAuth): string | null;
+  personalThreadOwner?(threadId: string): string | undefined;
 }
 
 export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
@@ -58,12 +61,13 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     store, cfg, sessions, groupUsageReader, lendingEnabled,
     hostedWorkspace: HOSTED_WORKSPACE, sessionCookie: SESSION_COOKIE, loopback: LOOPBACK, defaultPage: DEFAULT_PAGE,
     pageSize, messagePage, messageWindow, publicBotQueuedMessages, publicGroupState, wireBot,
-    botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo,
+    botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo, personalViewer, personalThreadOwner,
   } = deps;
   const jobs = createJobRoutes({ store, coordinator: deps.coordinator, groupThreadIsWorking: deps.groupThreadIsWorking, viewerFor, visibleTo, sessions });
   const handle = async ({ req, res, url, path, method, auth, json, readBody }: RouteContext): Promise<unknown> => {
     let m: RegExpMatchArray | null = null;
     const visible = visibleTo(viewerFor(auth));
+    const personalPerson = personalThreadOwner ? personalViewer?.(auth) ?? null : null;
     const workspaceAccess = deps.workspaceAccess();
     const desktopMutationToken = deps.desktopMutationToken();
     const companionMutationToken = deps.companionMutationToken();
@@ -78,12 +82,29 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       return json(res, 200, {
         bots: shownBots.map((bot) => {
           const wired = wireBot(bot);
-          return memberBot({ ...wired, tasks: wired.tasks ?? [], ...messagePage(bot.threadId, limit) }, visible);
+          if (!personalPerson || !personalThreadOwner) {
+            return memberBot({ ...wired, tasks: wired.tasks ?? [], ...messagePage(bot.threadId, limit) }, visible);
+          }
+          const { tasks, latest } = ownPersonalTask(wired.tasks, personalPerson, personalThreadOwner);
+          if (latest) {
+            return memberBot({ ...wired, threadId: latest.threadId, tasks, ...messagePage(latest.threadId, limit) }, visible);
+          }
+          const mainOwner = personalThreadOwner(bot.threadId);
+          const foreignMain = Boolean(mainOwner && mainOwner !== personalPerson);
+          const page = foreignMain
+            ? { messages: [], activeLeafId: null, hasMore: false, busy: false, runningTurnId: undefined, lastError: undefined }
+            : messagePage(bot.threadId, limit);
+          return memberBot({ ...wired, tasks, ...page }, visible);
         }),
         botQueuedMessages: visible.everything ? queued : Object.fromEntries(Object.entries(queued).filter(([threadId]) => visible.thread(threadId))),
         sections: visible.sections(store.sections),
         groups: store.groups.filter((g) => visible.group(g.id)).map((g) => {
-          const room = { ...publicGroupState(g), ...messagePage(g.threadId, limit) };
+          const groupOwner = personalPerson && personalThreadOwner ? personalThreadOwner(g.threadId) : undefined;
+          const foreignRoom = Boolean(personalPerson && groupOwner && groupOwner !== personalPerson);
+          const page = foreignRoom
+            ? { messages: [], activeLeafId: null, hasMore: false, busy: false, lastError: undefined }
+            : messagePage(g.threadId, limit);
+          const room = { ...publicGroupState(g), ...page };
           return visible.everything ? room : memberGroup(room);
         }),
         computerControl: Object.fromEntries(

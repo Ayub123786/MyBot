@@ -20,4 +20,10 @@ it("a team session says which conversations its person opened, and the sidebar's
   expect(teamChats()).toEqual({ teamId: "team-acme", member: false, opened: ["ben-1", "ben-2"] });
   const { openedThreads: _none, ...plain } = answer;
   expect(await readSessionState((async () => new Response(JSON.stringify({ ...plain, team: undefined }), { status: 200 })) as never)).not.toHaveProperty("openedThreads");
+
+  const personalRes = { kind: "session", id: "s2", label: "Chrome", scopes: ["client"], expiresAt: 9, personalChats: true, openedThreads: ["bob-1"] };
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(personalRes), { status: 200 })));
+  useTeamChats({});
+  await flush();
+  expect(teamChats()).toEqual({ teamId: "personal", member: false, personal: true, opened: ["bob-1"] });
 });

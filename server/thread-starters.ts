@@ -10,9 +10,11 @@ const MAX_ENTRIES = 50_000;
 export class ThreadStarters {
   private readonly starters = new Map<string, string>();
   private readonly file: string;
+  private readonly onPersist?: (rawJson: string) => void;
 
-  constructor(file: string) {
+  constructor(file: string, opts?: { onPersist?: (rawJson: string) => void }) {
     this.file = file;
+    this.onPersist = opts?.onPersist;
     let raw: unknown;
     try {
       raw = JSON.parse(readFileSync(file, "utf8"));
@@ -51,7 +53,11 @@ export class ThreadStarters {
       this.starters.set(threadId, to);
       moved.push(threadId);
     }
-    if (moved.length) writeFileAtomic(this.file, JSON.stringify(Object.fromEntries(this.starters)) + "\n", { mode: 0o600 });
+    if (moved.length) {
+      const serialized = JSON.stringify(Object.fromEntries(this.starters)) + "\n";
+      writeFileAtomic(this.file, serialized, { mode: 0o600 });
+      this.onPersist?.(serialized);
+    }
     return moved;
   }
 
@@ -61,7 +67,9 @@ export class ThreadStarters {
     this.starters.set(threadId, person);
     while (this.starters.size > MAX_ENTRIES) this.starters.delete(this.starters.keys().next().value!);
     try {
-      writeFileAtomic(this.file, JSON.stringify(Object.fromEntries(this.starters)) + "\n", { mode: 0o600 });
+      const serialized = JSON.stringify(Object.fromEntries(this.starters)) + "\n";
+      writeFileAtomic(this.file, serialized, { mode: 0o600 });
+      this.onPersist?.(serialized);
     } catch (error) {
       console.warn(`thread starters: could not save ${this.file}: ${error instanceof Error ? error.message : String(error)}`);
     }

@@ -18,10 +18,14 @@ import {
   DealModelNotAllowedError,
 } from "../deals.ts";
 import { saveDealAttachment } from "../attachments.ts";
+import { canAccessDeal } from "../personal-chats.ts";
+import type { RequestAuth } from "../request-auth.ts";
+import { userKeyOwner } from "../user-keys.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
 export interface DealRouteDeps {
   broadcast?: (payload: Record<string, unknown>) => void;
+  personalDeals?: boolean;
 }
 
 const formatUsdMillions = (usd: unknown, suffix = ""): string | undefined => {
@@ -31,11 +35,14 @@ const formatUsdMillions = (usd: unknown, suffix = ""): string | undefined => {
 };
 
 export function createDealRoutes(deps: DealRouteDeps = {}): RouteHandler {
-  return async ({ req, res, path, method, json, readBody, url }) => {
+  const isolateDeals = Boolean(deps.personalDeals);
+  const canRead = (deal: { owner?: string; id?: string }, auth: RequestAuth) =>
+    canAccessDeal(deal, userKeyOwner(auth), auth.kind === "loopback" || auth.scopes.includes("admin"), isolateDeals);
+  return async ({ req, res, path, method, auth, json, readBody, url }) => {
     // 1. List all deals
     if (method === "GET" && path === "/api/deals") {
       try {
-        const deals = listDeals();
+        const deals = listDeals().filter((deal) => canRead(deal, auth));
         return json(res, 200, { deals });
       } catch (error) {
         return json(res, 500, { error: error instanceof Error ? error.message : "Failed to list deals" });
@@ -75,6 +82,7 @@ export function createDealRoutes(deps: DealRouteDeps = {}): RouteHandler {
           targetCheck: parsed.data.targetCheck ?? formatUsdMillions(parsed.data.targetCheckSizeUsd),
           valuation: parsed.data.valuation ?? formatUsdMillions(parsed.data.valuationUsd, " Pre-Money"),
           thesisAlignment: parsed.data.thesisAlignment ?? parsed.data.thesisSummary,
+          owner: isolateDeals ? (userKeyOwner(auth) ?? undefined) : undefined,
           allowedModels: parsed.data.allowedModels,
         });
         deps.broadcast?.({ type: "deals_updated", dealId: deal.id });
@@ -91,6 +99,15 @@ export function createDealRoutes(deps: DealRouteDeps = {}): RouteHandler {
     const dealId = dealMatch[1]!;
     const subPath = dealMatch[2] ?? "";
     const callerDealId = req.headers["x-deal-scope"] as string | undefined;
+    if (isolateDeals && userKeyOwner(auth)) {
+      try {
+        if (!canRead(getDeal(dealId, callerDealId), auth)) {
+          return json(res, 404, { error: "Deal not found" });
+        }
+      } catch (error) {
+        if (error instanceof DealIsolationError) return json(res, error.status, { error: error.message });
+      }
+    }
 
     // Direct turn dispatch with server-enforced model governance
     if (method === "POST" && subPath === "dispatch-turn") {

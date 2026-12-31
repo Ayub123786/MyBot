@@ -1,0 +1,303 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { VisibleSet } from "./bot-visibility.ts";
+import { createDealRoutes } from "./routes/deals.ts";
+import { dispatchRoutes } from "./routes/table.ts";
+import { createThreadRoutes } from "./routes/threads.ts";
+import { createTaskRoutes } from "./routes/tasks.ts";
+import {
+  canAccessDeal,
+  ownPersonalTask,
+  personalAudiencesFor,
+  personalPersonKey,
+  personalThreadOwner,
+  resolvePersonalThreadSend,
+} from "./personal-chats.ts";
+import type { RequestAuth } from "./request-auth.ts";
+import { ThreadStarters } from "./thread-starters.ts";
+
+const tempDirs: string[] = [];
+function makeTempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "omb-personal-chats-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+});
+
+function sessionAuth(email: string, scopes: ("admin" | "client")[] = ["client"], id = `sess-${email}`): RequestAuth {
+  return {
+    kind: "session",
+    via: "cookie",
+    scopes,
+    session: { id, tokenHash: "h", label: "Chrome", email, scopes, createdAt: 1, lastSeenAt: 1, expiresAt: 9999999999999 },
+  };
+}
+
+describe("personal multi-user chat isolation", () => {
+  it("hides User A's Fig DM history from User B and routes User B into a separate private thread", () => {
+    const dir = makeTempDir();
+    const starters = new ThreadStarters(join(dir, "thread-starters.json"));
+    const alice = sessionAuth("alice@gmail.com", ["admin", "client"]);
+    const bob = sessionAuth("bob@gmail.com", ["client"]);
+    const aliceKey = personalPersonKey(alice)!;
+    const bobKey = personalPersonKey(bob)!;
+
+    const aliceMessages = [
+      { id: "m1", role: "user", text: "Hello Alice secret", sender: { name: "alice@gmail.com", id: aliceKey } },
+      { id: "m2", role: "bot", text: "I am working, Alice!" },
+    ];
+    let createdCounter = 0;
+    const fig = { id: "fig", threadId: "fig-main", tasks: [] as Array<{ threadId: string; createdAt: number }> };
+    const deps = {
+      starters,
+      messagesFor: (id: string) => (id === "fig-main" ? aliceMessages : []),
+      groupByThread: (id: string) => (id === "room-alice" ? { id: "room-alice" } : id === "room-shared" ? { id: "room-shared" } : undefined),
+      nobodyKey: "p_0000000000000000000000",
+    };
+
+    // Even without an entry in thread-starters.json, fig-main resolves to Alice from her user message sender.id.
+    expect(personalThreadOwner("fig-main", deps)).toBe(aliceKey);
+
+    // Bob's VisibleSet cannot see Alice's fig-main thread or Alice-created groups, and hides orphan test rooms.
+    starters.set("room-alice-thread", aliceKey);
+    const bobAudiences = personalAudiencesFor({ kind: "member", email: "bob@gmail.com" }, {
+      ...deps,
+      groupByThread: (id: string) => (id === "room-alice-thread" ? { id: "room-alice" } : undefined),
+    });
+    const bobVisible = new VisibleSet(
+      [{ id: "fig", threadId: "fig-main", tasks: [] }],
+      [
+        { id: "room-alice", threadId: "room-alice-thread", memberIds: ["fig"] },
+        { id: "test-stranded-room", threadId: "test-stranded-room-thread", memberIds: ["test-bot-a"] },
+      ],
+      { kind: "member", email: "bob@gmail.com" },
+      undefined,
+      bobAudiences,
+    );
+    expect(bobVisible.thread("fig-main")).toBe(false);
+    expect(bobVisible.group("room-alice")).toBe(false);
+    expect(bobVisible.group("test-stranded-room")).toBe(false);
+
+    // If Bob sends to Fig's default threadId before switching, he gets his own task instead of leaking into Alice's.
+    const resolvedBob = resolvePersonalThreadSend(bob, fig, "fig-main", {
+      ...deps,
+      enabled: true,
+      createTask: () => {
+        createdCounter += 1;
+        const task = { threadId: `bob-fig-${createdCounter}`, createdAt: Date.now() };
+        fig.tasks.push(task);
+        return task;
+      },
+    });
+    expect(resolvedBob).toEqual({ ok: true, threadId: "bob-fig-1" });
+    expect(starters.get("bob-fig-1")).toBe(bobKey);
+    expect(ownPersonalTask(fig.tasks, bobKey, (id) => personalThreadOwner(id, deps)).latest?.threadId).toBe("bob-fig-1");
+    expect(ownPersonalTask(fig.tasks, aliceKey, (id) => personalThreadOwner(id, deps)).tasks).toEqual([]);
+
+    // Direct targetting of someone else's explicit task thread is refused.
+    expect(resolvePersonalThreadSend(alice, fig, "bob-fig-1", {
+      ...deps,
+      enabled: true,
+      createTask: () => null,
+    })).toEqual({ ok: false, status: 403, error: "You can only message your own conversations." });
+  });
+
+  it("isolates GET /api/bots and POST /api/bots/:id/tasks across two signed-in Google accounts", async () => {
+    const dir = makeTempDir();
+    const starters = new ThreadStarters(join(dir, "thread-starters.json"));
+    const alice = sessionAuth("alice@gmail.com", ["admin", "client"]);
+    const bob = sessionAuth("bob@gmail.com", ["client"]);
+    const aliceKey = personalPersonKey(alice)!;
+
+    const figBot = {
+      id: "fig",
+      name: "Fig",
+      threadId: "fig-main",
+      modelSelection: { instanceId: "geminiApi", model: "gemini-3.5-flash" },
+      tasks: [{ threadId: "fig-main", title: "Main", createdAt: 1 }],
+    };
+    const threads = new Map<string, Array<{ id: string; role: string; kind: string; text: string; sender?: { name: string; id: string } }>>([
+      ["fig-main", [
+        { id: "m1", role: "user", kind: "text", text: "Secret deal note", sender: { name: "alice@gmail.com", id: aliceKey } },
+        { id: "m2", role: "bot", kind: "text", text: "Acknowledged, Alice." },
+      ]],
+    ]);
+    starters.set("fig-main", aliceKey);
+    let seq = 0;
+    const store = {
+      bots: [figBot],
+      groups: [],
+      sections: [],
+      activeLeaf: () => null,
+      activePath: () => [],
+      bot: (id: string) => (id === "fig" ? figBot : undefined),
+      botByThread: (tid: string) => (tid === "fig-main" || figBot.tasks.some((t) => t.threadId === tid) ? figBot : undefined),
+      groupByThread: () => undefined,
+      groupTaskByThread: () => undefined,
+      messagesFor: (tid: string) => threads.get(tid) ?? [],
+      onChange: () => () => {},
+      taskByThread: (bid: string, tid: string) => (bid === "fig" ? figBot.tasks.find((t) => t.threadId === tid) : undefined),
+      tasks: (bid: string) => (bid === "fig" ? figBot.tasks : []),
+      project: () => undefined,
+      projectBotForTask: () => undefined,
+      patchTask: () => undefined,
+      patchProject: () => undefined,
+      switchTaskModel: () => undefined,
+      switchTask: () => { figBot.threadId = "mutated"; return figBot; },
+      retitleTask: () => undefined,
+      reorderProjects: () => false,
+      refreshTaskPermissions: () => undefined,
+      messagesTail: () => [],
+      deleteTasks: () => undefined,
+      deleteProject: () => false,
+      createTask: (bid: string, title?: string, makeActive = true) => {
+        if (bid !== "fig") return null;
+        seq += 1;
+        const task = { threadId: `personal-${seq}`, title: title ?? "New thread", createdAt: Date.now() };
+        figBot.tasks.push(task);
+        threads.set(task.threadId, []);
+        if (makeActive) figBot.threadId = task.threadId;
+        return task;
+      },
+      createProject: () => undefined,
+    };
+
+    const pDeps = {
+      starters,
+      messagesFor: (id: string) => store.messagesFor(id),
+      groupByThread: () => store.groupByThread(),
+      nobodyKey: "p_nobody0000000000000000",
+    };
+    const viewerOf = (auth: RequestAuth) => ({ kind: "member" as const, email: auth.kind === "session" ? auth.session.email : undefined });
+    const visibleOf = (viewer: ReturnType<typeof viewerOf>) =>
+      new VisibleSet(store.bots, store.groups, viewer, undefined, personalAudiencesFor(viewer, pDeps));
+
+    const routes = [
+      createThreadRoutes({
+        store: store as never,
+        coordinator: { job: () => undefined } as never,
+        groupThreadIsWorking: () => false,
+        cfg: { profile: {} } as never,
+        sessions: {} as never,
+        groupUsageReader: { refresh: () => {} },
+        hostedWorkspace: false,
+        sessionCookie: "c",
+        loopback: { trust: "loopback" as never, localBrowsers: true },
+        lendingEnabled: () => false,
+        workspaceAccess: () => null,
+        desktopMutationToken: () => undefined,
+        companionMutationToken: () => undefined,
+        cliOwnerToken: () => undefined,
+        defaultPage: 50,
+        pageSize: (raw) => (raw ? Number(raw) : undefined),
+        messagePage: (threadId) => ({ messages: store.messagesFor(threadId) as never, hasMore: false, activeLeafId: store.activeLeaf() }),
+        messageWindow: () => null,
+        publicBotQueuedMessages: () => ({}),
+        publicGroupState: (g) => g as never,
+        wireBot: (b) => b as never,
+        botComputerControlSnapshot: () => ({ held: false, helpReason: null }) as never,
+        messageFileRootsForThread: () => [],
+        viewerFor: viewerOf,
+        visibleTo: visibleOf,
+        personalViewer: (auth) => personalPersonKey(auth),
+        personalThreadOwner: (threadId) => personalThreadOwner(threadId, pDeps),
+      }),
+      createTaskRoutes({
+        store: store as never,
+        cloudHome: false,
+        personalChatsEnabled: true,
+        desktopManaged: false,
+        hostedWorkspace: false,
+        hostedFullAccessRefusal: "refused",
+        hostedModels: null,
+        routines: () => ({ isActiveThread: () => false }),
+        coordinator: { cancelDirect: () => {} },
+        handoffs: { forget: () => {} },
+        skillReview: { dropThread: () => {} },
+        threadStarters: starters,
+        phoneSecretSubmissions: { hasBot: () => false, hasThread: () => false },
+        titleRegenerations: new Set(),
+        directTurnGenerationByThread: new Map(),
+        actorKey: (auth) => personalPersonKey(auth)!,
+        cloudOwnerSession: () => false,
+        cloudThreadRefusal: () => null,
+        sharedWorkspaceFullAccessEnabled: () => false,
+        supportsApprovalMode: () => true,
+        threadBusy: () => false,
+        publicBot: (b) => b as never,
+        wireBot: (b) => b as never,
+        wireTask: (t) => t as never,
+        pageSize: (raw) => (raw ? Number(raw) : undefined),
+        messagePage: (threadId) => ({ messages: store.messagesFor(threadId) as never, hasMore: false, activeLeafId: store.activeLeaf() }),
+        checkedModelSelection: () => ({ ok: true, selection: { instanceId: "geminiApi", model: "gemini-3.5-flash" } }),
+        checkedTaskModelSwitch: () => ({ ok: true }),
+        threadTitleGate: () => ({ ok: false, refusal: "no" }),
+        generateThreadTitle: async () => null,
+        settleDirectFollowup: () => {},
+        clearTurnDigestState: () => {},
+        revokeInternalCapabilitiesForThread: () => {},
+        stagedSkillCleanupsForThread: () => [],
+        rejectDeletedThreadSkillStages: () => {},
+      }),
+    ];
+
+    const call = async (method: string, path: string, auth: RequestAuth, body?: unknown) => {
+      let status = 404;
+      let payload: unknown = { error: "not found" };
+      const url = new URL(`http://127.0.0.1${path}`);
+      const ctx = {
+        req: { headers: { "content-type": "application/json" } } as never,
+        res: { setHeader() {} } as never,
+        url,
+        path: url.pathname,
+        method,
+        auth,
+        json: (_r: unknown, s: number, p: unknown) => { status = s; payload = p; },
+        readBody: async () => body ?? {},
+      };
+      await dispatchRoutes(routes, ctx as never);
+      return { status, body: payload };
+    };
+
+    // Bob does NOT see Alice's messages on Fig.
+    const bobInitial = await call("GET", "/api/bots", bob);
+    expect(bobInitial.status).toBe(200);
+    const bobFig = (bobInitial.body as { bots: Array<{ id: string; messages: unknown[]; tasks: unknown[] }> }).bots.find((b) => b.id === "fig")!;
+    expect(bobFig.messages).toEqual([]);
+    expect(bobFig.tasks).toEqual([]);
+
+    // Alice DOES see her own messages on Fig.
+    const aliceInitial = await call("GET", "/api/bots", alice);
+    const aliceFig = (aliceInitial.body as { bots: Array<{ id: string; messages: Array<{ text?: string }> }> }).bots.find((b) => b.id === "fig")!;
+    expect(aliceFig.messages.map((m) => m.text)).toEqual(["Secret deal note", "Acknowledged, Alice."]);
+
+    // Bob opens his own task thread: Alice's main threadId is untouched and Bob gets his own private thread.
+    const bobCreated = await call("POST", "/api/bots/fig/tasks", bob, {});
+    expect(bobCreated.status).toBe(201);
+    const bobTaskId = (bobCreated.body as { task: { threadId: string; private?: boolean } }).task.threadId;
+    expect((bobCreated.body as { task: { private?: boolean } }).task.private).toBe(true);
+    expect(figBot.threadId).toBe("fig-main");
+    expect(aliceFig.messages.length).toBe(2);
+
+    // Bob's subsequent GET /api/bots points his Fig directly to his own empty thread.
+    const bobAfter = await call("GET", "/api/bots", bob);
+    const bobFigAfter = (bobAfter.body as { bots: Array<{ id: string; threadId: string; messages: unknown[]; tasks: Array<{ threadId: string }> }> }).bots.find((b) => b.id === "fig")!;
+    expect(bobFigAfter.threadId).toBe(bobTaskId);
+    expect(bobFigAfter.messages).toEqual([]);
+    expect(bobFigAfter.tasks.map((t) => t.threadId)).toEqual([bobTaskId]);
+  });
+
+  it("isolates deals per signed-in user while preserving built-in sample deal visibility", () => {
+    expect(canAccessDeal({ id: "acme", owner: "email:alice@gmail.com" }, "email:bob@gmail.com", false, true)).toBe(false);
+    expect(canAccessDeal({ id: "acme", owner: "email:alice@gmail.com" }, "email:bob@gmail.com", true, true)).toBe(false);
+    expect(canAccessDeal({ id: "acme", owner: "email:alice@gmail.com" }, "email:alice@gmail.com", false, true)).toBe(true);
+    expect(canAccessDeal({ id: "demo-apexflow-ai" }, "email:bob@gmail.com", false, true)).toBe(true);
+    expect(canAccessDeal({ id: "legacy-private" }, "email:bob@gmail.com", false, true)).toBe(false);
+    expect(createDealRoutes({ personalDeals: true })).toBeTypeOf("function");
+  });
+});

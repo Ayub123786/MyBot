@@ -478,7 +478,7 @@ import type { WebhookTrigger } from "../shared/webhooks.ts";
 import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { AGENTS_PROXY_ENV, agentsProxyLaunch, agentsToolBridgeEnv, applyAgentsBridge, bridgedToolTitle, turnEngine } from "./agents-bridge-switch.ts";
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
-import { createDatabaseRoutes, flushSupabaseSync, initSupabasePersistence, queueSupabaseConfigSync, queueSupabaseEnvironmentIdSync, queueSupabaseUserKeysSync } from "./supabase.ts"; import { UserKeyStore } from "./user-keys.ts"; import { createUserKeyRoutes } from "./routes/user-keys.ts"; import { fetchPersonalCatalog } from "./drivers/openai-compat.ts";
+import { createDatabaseRoutes, flushSupabaseSync, initSupabasePersistence, queueSupabaseConfigSync, queueSupabaseEnvironmentIdSync, queueSupabaseThreadStartersSync, queueSupabaseUserKeysSync } from "./supabase.ts"; import { UserKeyStore } from "./user-keys.ts"; import { createUserKeyRoutes } from "./routes/user-keys.ts"; import { fetchPersonalCatalog } from "./drivers/openai-compat.ts"; import { personalAudiencesFor, personalPersonKey, personalThreadOwner, resolvePersonalThreadSend } from "./personal-chats.ts";
 import { loadBundledSkills, loadUserSkills, mergeSkills, renderSkillInstructions, selectBundledSkills, skillsLibraryEnabled, readSkillLibraryIndex } from "./skill-library.ts";
 import { runSkillsLibraryBootSweep } from "./skills-library-migration.ts";
 import { installedPlaybookInstructions } from "./installed-playbooks.ts";
@@ -726,7 +726,7 @@ await startBotBoxAtBoot({ dataDir: DATA_DIR, port: PORT }); // The bot box (serv
 if (CLOUD_HOME && Object.keys(CLOUD_SECRETS).length === 0) {
   console.warn("cloud home: its secrets came in this process's environment, which anything running as the same user can read in /proc; start it with cloud-home-start");
 }
-const threadStarters = new ThreadStarters(join(DATA_DIR, "thread-starters.json"));
+const threadStarters = new ThreadStarters(join(DATA_DIR, "thread-starters.json"), { onPersist: queueSupabaseThreadStartersSync });
 const commandAllowlist = new CommandAllowlistStore(join(DATA_DIR, "command-allowlist.json"));
 // Every saved login value is scrubbed from whatever a bot or a transcript can read.
 const logins = new LoginStore({ dataDir: DATA_DIR });
@@ -787,9 +787,7 @@ bindDecisionRetention(() => decisionRetentionDays(cfg.decisions?.retentionDays))
 bindSafetyFloor(() => cfg);
 const decider = createDecider({ config: () => cfg, dataDir: DATA_DIR });
 const customDomainVerifier = createCustomDomainVerifier({ environmentId: ENVIRONMENT_ID });
-const emailSignIn = createEmailSignIn({
-  allow: signInAllowList,
-});
+const emailSignIn = createEmailSignIn({ allow: signInAllowList }); const personalChatsEnabled = !CLOUD_HOME && !HOSTED_WORKSPACE && (emailSignIn.googleEnabled() || process.env.OMB_ISOLATE_USER_CHATS === "1"); const personalChatDeps = () => ({ starters: threadStarters, messagesFor: (id: string) => store.messagesFor(id), groupByThread: (id: string) => store.groupByThread(id), nobodyKey: CLOUD_NOBODY_KEY });
 const passwordSignIn = createPasswordSignIn();
 const accountAuthHandler = createAccountAuthHandler({
   cloudHome: Boolean(CLOUD_HOME), hostedWorkspace: HOSTED_WORKSPACE, remoteAccessRefusal: () => managedPolicy.remoteAccessRefusal(),
@@ -1210,8 +1208,10 @@ async function answeringCardAs(auth: RequestAuth, threadId: string, requestId: s
 }
 
 function viewerFor(auth: RequestAuth): Viewer {
-  if (auth.kind === "loopback" || auth.scopes.includes("admin")) return SEES_EVERYTHING;
-  return { kind: "member", ...(auth.session.email ? { email: auth.session.email } : {}) };
+  if ((personalChatsEnabled && auth.kind === "session" && auth.session.email?.trim()) || (auth.kind === "session" && !auth.scopes.includes("admin"))) {
+    return { kind: "member", ...(auth.session.email ? { email: auth.session.email } : {}) };
+  }
+  return SEES_EVERYTHING;
 }
 
 /** Cached until the next bot, room or thread change (store.onChange). */
@@ -1232,7 +1232,7 @@ function visibleTo(viewer: Viewer): VisibleSet {
   const key = viewer.kind === "all" ? "*" : `member:${viewer.email?.trim().toLowerCase() ?? ""}`;
   let set = visibleSets.get(key);
   if (!set) {
-    set = new VisibleSet(store.bots, store.groups, viewer, threadOwner, teamHost.audiencesFor(viewer));
+    set = new VisibleSet(store.bots, store.groups, viewer, threadOwner, teamHost.audiencesFor(viewer) ?? (personalChatsEnabled ? personalAudiencesFor(viewer, personalChatDeps()) : undefined));
     if (visibleSets.size >= 1_000) visibleSets.clear();
     visibleSets.set(key, set);
   }
@@ -13201,7 +13201,7 @@ ROUTES.push(createBotMessageRoutes({
   store, registry, handoffs, phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
   routines: () => routines,
   desktopManaged: DESKTOP_MANAGED, cloudHome: Boolean(CLOUD_HOME), DirectSendRefused,
-  acceptDirectSend, directSendRefusal, startTurn, usageTriggerFor, messageSender, cloudGuestSendRefusal, cloudThreadRefusal,
+  acceptDirectSend, directSendRefusal, startTurn, usageTriggerFor, messageSender, cloudGuestSendRefusal, cloudThreadRefusal, resolvePersonalThread: (auth, bot, threadId) => resolvePersonalThreadSend(auth, bot, threadId, { ...personalChatDeps(), enabled: personalChatsEnabled, createTask: (botId) => store.createTask(botId, undefined, false) }),
   cardAnswerRefusal, commandRememberRefusal, requestBehavior, requestedTaskBot, botForThread, threadBusy,
   botAtThreadCapacity, parksBehindCoordination, activeGroupTurnForBot, runningTurnInstance, engineSteersImages, resolveReplyTarget,
   turnSelection, policyModelRefusal, clearUnattended, drainQueuedSends, answeringCardAs, resolveAndSendTrust, resolveAndSendTeamSetup,
@@ -13228,7 +13228,7 @@ ROUTES.push(createThreadRoutes({
   companionMutationToken: () => companionMutationToken,
   cliOwnerToken: () => cliOwnerToken,
   pageSize, messagePage, messageWindow, publicBotQueuedMessages, publicGroupState, wireBot,
-  botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo, coordinator, groupThreadIsWorking,
+  botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo, coordinator, groupThreadIsWorking, personalViewer: (auth) => (personalChatsEnabled ? personalPersonKey(auth) : null), personalThreadOwner: (threadId) => personalThreadOwner(threadId, personalChatDeps()),
 }));
 ROUTES.push(createBotCreateRoutes({
   store, cfg, presetStore, orgInstallStatuses,
@@ -13299,7 +13299,7 @@ ROUTES.push(createRoomHoldRoutes({
 // `routines` and `orgLibrary` are assigned at boot, after this line: read them per request.
 ROUTES.push(createGroupRoutes({
   store,
-  cloudHome: Boolean(CLOUD_HOME),
+  cloudHome: Boolean(CLOUD_HOME), personalChatsEnabled,
   visibleFor: (auth) => visibleTo(viewerFor(auth)),
   actorKey,
   threadStarters,
@@ -13346,7 +13346,7 @@ ROUTES.push(createChannelRoutes({
 }));
 ROUTES.push(createTaskRoutes({
   store,
-  cloudHome: Boolean(CLOUD_HOME),
+  cloudHome: Boolean(CLOUD_HOME), personalChatsEnabled,
   desktopManaged: DESKTOP_MANAGED,
   hostedWorkspace: HOSTED_WORKSPACE,
   hostedFullAccessRefusal: HOSTED_FULL_ACCESS_REFUSAL,
@@ -13395,7 +13395,7 @@ ROUTES.push(createTeamRoutes({
   starterNotes,
   ...skillExport(skillsHost),
 }));
-ROUTES.push(createDealRoutes({ broadcast }));
+ROUTES.push(createDealRoutes({ broadcast, personalDeals: personalChatsEnabled }));
 ROUTES.push(createAuditRoutes());
 ROUTES.push(createBrowserSiteRoutes({
   target: (which, threadId) => signedInSitesTarget(which, threadId === null ? "team" : teamHost.browserAudience(threadId)),
@@ -13815,7 +13815,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
               ...(auth.session.owner ? { owner: auth.session.owner } : {}),
               ...(HOSTED_WORKSPACE ? { hosted: true } : {}),
               ...(CLOUD_HOME ? { cloudHome: true } : {}), ...(teamHost.sessionInfo(auth.session) ? { team: teamHost.sessionInfo(auth.session), openedThreads: threadStarters.threadsOf(actorKey(auth), 2_000) } : {}),
-              ...(CLOUD_PERSONAL && !cloudOwnerSession(auth) ? { cloudGuest: true, openedThreads: threadStarters.threadsOf(actorKey(auth), 2_000) } : {}),
+              ...(CLOUD_PERSONAL && !cloudOwnerSession(auth) ? { cloudGuest: true, openedThreads: threadStarters.threadsOf(actorKey(auth), 2_000) } : {}), ...(personalChatsEnabled && auth.session.email?.trim() ? { personalChats: true, openedThreads: threadStarters.threadsOf(actorKey(auth), 2_000) } : {}),
               ...(reactorFor(auth).by !== "user" ? { reactor: reactorFor(auth).by } : {}),
             },
       );
