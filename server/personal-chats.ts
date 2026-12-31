@@ -131,9 +131,92 @@ export interface PersonalModelLookup {
   projectInstances<T extends { instanceId: string; driverKind?: string; snapshot?: unknown; url?: string }>(owner: string | null, instances: T[]): T[];
   resolveBotModel(owner: string | null, botId: string, instances: ReadonlyArray<{ instanceId: string; driverKind?: string; models?: ModelCatalog; snapshot?: unknown; url?: string }>): ModelSelection;
   starters: { get(threadId: string): string | undefined };
-  messagesFor: (threadId: string) => ReadonlyArray<{ role?: string; sender?: { id?: string } }>;
+  messagesFor: (threadId: string) => ReadonlyArray<{ role?: string; kind?: string; text?: string; sender?: { id?: string } }>;
   nobodyKey: string;
   instances: () => ReadonlyArray<{ instanceId: string; driverKind?: string; models?: ModelCatalog; snapshot?: unknown; url?: string }>;
+}
+
+export function personalSseOwner(enabled: boolean, auth: RequestAuth): string | null {
+  return enabled ? userKeyOwner(auth) : null;
+}
+
+function ownerPersonKey(owner: string): string | null {
+  return owner.startsWith("email:") ? personKey({ id: "", email: owner.slice("email:".length) }) : null;
+}
+
+export function personalRoomOwner(
+  threadId: string,
+  sender: { id?: string } | undefined,
+  deps: Pick<PersonalModelLookup, "enabled" | "ownerForSender" | "starters" | "messagesFor" | "nobodyKey">,
+): string | null {
+  if (!deps.enabled) return deps.ownerForSender(sender);
+  const direct = deps.ownerForSender(sender);
+  if (direct) return direct;
+  const messages = deps.messagesFor(threadId);
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (message.role === "user" && (message.kind === undefined || message.kind === "text") && message.text) {
+      const fromMessage = deps.ownerForSender(message.sender);
+      if (fromMessage) return fromMessage;
+    }
+  }
+  const starterKey = personalThreadOwner(threadId, deps);
+  return starterKey ? deps.ownerForSender({ id: starterKey }) : null;
+}
+
+export function personalRoomModel(
+  botId: string,
+  threadId: string,
+  fallbackSelection: ModelSelection,
+  deps: PersonalModelLookup,
+  sender?: { id?: string },
+): ModelSelection {
+  if (!deps.enabled) return fallbackSelection;
+  const owner = personalRoomOwner(threadId, sender, deps);
+  if (!owner) return fallbackSelection;
+  return deps.resolveBotModel(owner, botId, deps.instances());
+}
+
+export function personalSseFrame(
+  seq: number,
+  streamId: string,
+  payload: Record<string, unknown>,
+  owner: string | null | undefined,
+  deps: PersonalModelLookup,
+): string | null {
+  if (!deps.enabled || !owner || payload.kind !== "bot") return null;
+  const bot = payload.bot as (ProjectedTaskLike & {
+    id?: string;
+    threadId?: string;
+    mainThreadId?: string;
+    modelSelection?: ModelSelection;
+    tasks?: ProjectedTaskLike[];
+    messages?: unknown[];
+  }) | undefined;
+  if (!bot?.id) return null;
+  const personalModel = deps.resolveBotModel(owner, bot.id, deps.instances());
+  const person = ownerPersonKey(owner);
+  const rawTasks = Array.isArray(bot.tasks) ? bot.tasks : undefined;
+  const ownerOf = (tid: string) => personalThreadOwner(tid, deps);
+  const own = person && rawTasks ? ownPersonalTask(rawTasks, person, ownerOf) : null;
+  const tasks = own
+    ? own.tasks.map((task) => task.followsBotModel !== false ? { ...task, modelSelection: personalModel, followsBotModel: true } : task)
+    : rawTasks;
+  const mainOwner = person && bot.threadId ? ownerOf(bot.threadId) : undefined;
+  const foreignMain = Boolean(person && mainOwner && mainOwner !== person);
+  const wrongMessages = Array.isArray(bot.messages) && (own?.latest ? own.latest.threadId !== bot.threadId : foreignMain);
+  const projected = {
+    ...bot,
+    modelSelection: personalModel,
+    ...(tasks !== undefined ? { tasks } : {}),
+    ...(own?.latest ? { threadId: own.latest.threadId, mainThreadId: own.latest.threadId } : { mainThreadId: undefined }),
+    ...(wrongMessages
+      ? own?.latest
+        ? { messages: deps.messagesFor(own.latest.threadId), activeLeafId: null, hasMore: false }
+        : { messages: [], activeLeafId: null, hasMore: false, busy: false, runningTurnId: undefined, lastError: undefined }
+      : {}),
+  };
+  return `id: ${streamId}:${seq}\ndata: ${JSON.stringify({ ...payload, bot: projected, seq })}\n\n`;
 }
 
 export function personalTurnModel(

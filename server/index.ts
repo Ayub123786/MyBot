@@ -478,7 +478,7 @@ import type { WebhookTrigger } from "../shared/webhooks.ts";
 import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { AGENTS_PROXY_ENV, agentsProxyLaunch, agentsToolBridgeEnv, applyAgentsBridge, bridgedToolTitle, turnEngine } from "./agents-bridge-switch.ts";
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
-import { createDatabaseRoutes, flushSupabaseSync, initSupabasePersistence, queueSupabaseConfigSync, queueSupabaseEnvironmentIdSync, queueSupabaseThreadStartersSync, queueSupabaseUserKeysSync } from "./supabase.ts"; import { UserKeyStore } from "./user-keys.ts"; import { createUserKeyRoutes } from "./routes/user-keys.ts"; import { fetchPersonalCatalog } from "./drivers/openai-compat.ts"; import { createPersonalModelHelpers, personalAudiencesFor, personalPersonKey, personalThreadOwner, personalTurnModel, resolvePersonalBotDefaults, resolvePersonalThreadSend } from "./personal-chats.ts";
+import { createDatabaseRoutes, flushSupabaseSync, initSupabasePersistence, queueSupabaseConfigSync, queueSupabaseEnvironmentIdSync, queueSupabaseThreadStartersSync, queueSupabaseUserKeysSync } from "./supabase.ts"; import { UserKeyStore } from "./user-keys.ts"; import { createUserKeyRoutes } from "./routes/user-keys.ts"; import { fetchPersonalCatalog } from "./drivers/openai-compat.ts"; import { createPersonalModelHelpers, personalAudiencesFor, personalPersonKey, personalRoomModel, personalRoomOwner, personalSseFrame, personalSseOwner, personalThreadOwner, personalTurnModel, resolvePersonalBotDefaults, resolvePersonalThreadSend } from "./personal-chats.ts";
 import { loadBundledSkills, loadUserSkills, mergeSkills, renderSkillInstructions, selectBundledSkills, skillsLibraryEnabled, readSkillLibraryIndex } from "./skill-library.ts";
 import { runSkillsLibraryBootSweep } from "./skills-library-migration.ts";
 import { installedPlaybookInstructions } from "./installed-playbooks.ts";
@@ -5127,6 +5127,7 @@ interface SseClient {
   screens: boolean;
   /** Revoking or expiring this session must end the stream, not just future requests. */
   sessionId?: string;
+  personalOwner?: string | null;
   backpressured: boolean;
   viewer: Viewer;
   seen: StreamSeen;
@@ -5244,13 +5245,17 @@ function broadcast(payload: Record<string, unknown>, options: { adminOnly?: bool
   replayBuffer.push({ seq, kind, frame, clientFrame, payload });
   for (const client of Array.from(sseClients)) {
     if (!wants(client, kind)) continue;
-    // Admin-only frames (clientFrame null) never reach members, and a member never falls back to the admin frame.
-    const out = client.admin ? frame : clientFrame === null ? null : memberFrame(client, seq, payload, clientFrame);
+    const out = sseClientFrame(client, seq, payload, frame, clientFrame);
     if (out === null) continue;
     if (deliverSseFrame(client, kind, out) === "disconnected") {
       sseClients.delete(client);
     }
   }
+}
+
+function sseClientFrame(client: SseClient, seq: number, payload: Record<string, unknown>, adminFrame: string | null, clientFrame: string | null): string | null {
+  const base = client.admin ? adminFrame : clientFrame === null ? null : memberFrame(client, seq, payload, clientFrame);
+  return base && client.personalOwner ? (personalSseFrame(seq, STREAM_ID, payload, client.personalOwner, personalModelDeps()) ?? base) : base;
 }
 
 function memberFrame(client: SseClient, seq: number, payload: Record<string, unknown>, clientFrame: string | null): string | null {
@@ -10247,7 +10252,7 @@ async function runClaimedGroupMemberTurn(
   }
   if (isCancelled?.()) return false;
   const group = store.group(groupId);
-  const bot = store.bot(botId);
+  const rawBot = store.bot(botId); const bot = rawBot && personalChatsEnabled ? { ...rawBot, modelSelection: personalRoomModel(botId, threadId, rawBot.modelSelection, personalModelDeps()) } : rawBot;
   const ownsThread = group?.dm
     ? group.threadId === threadId
     : Boolean(group && store.groupTaskByThread(group.id, threadId));
@@ -10430,7 +10435,7 @@ async function runClaimedGroupMemberTurn(
   // An interrupt during connected-app setup must still stop the queued room operation before it starts a process.
   if (isCancelled?.()) return false;
   // Re-check right before the synchronous claim, so one bot can never own two provider processes.
-  const readyBot = store.bot(bot.id);
+  const rawReady = store.bot(bot.id); const readyBot = rawReady && personalChatsEnabled ? { ...rawReady, modelSelection: personalRoomModel(bot.id, threadId, rawReady.modelSelection, personalModelDeps()) } : rawReady;
   if (!readyBot) return false;
   toolScopeForTurn(readyBot.id);
   const readyGroup = store.group(group.id);
@@ -10930,7 +10935,7 @@ async function runClaimedGroupMemberTurn(
       window: roomWindow, tail: roomTail, wrap: (body) => withTurnClock(clock, withRecalled(roomRecalled, body + roomShareNote.text)),
     });
     guardTurnDispatch(roomShareNote.after(instance.adapter.sendTurn({
-        ...roomSession.send, ...userKeys.turnOverrides(userKeys.ownerForSender(latestUser?.sender), instance.instanceId, instance.driverKind),
+        ...roomSession.send, ...userKeys.turnOverrides(personalChatsEnabled ? personalRoomOwner(threadId, latestUser?.sender, personalModelDeps()) : userKeys.ownerForSender(latestUser?.sender), instance.instanceId, instance.driverKind),
         threadId, botId: readyBot.id, text: roomSession.text,
         ...(roomRecalled ? { recalled: roomRecalled } : {}),
         images: turnImages,
@@ -15968,11 +15973,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (method === "GET" && path === "/api/events") {
       const visibleNow = visibleTo(viewer);
       const client: SseClient = {
-        res,
-        admin: auth.scopes.includes("admin"),
-        screens: url.searchParams.get("screens") !== "off",
-        backpressured: false,
-        viewer,
+        res, admin: auth.scopes.includes("admin"), screens: url.searchParams.get("screens") !== "off", personalOwner: personalSseOwner(personalChatsEnabled, auth), backpressured: false, viewer,
         seen: viewer.kind === "all" ? { bots: new Set(), groups: new Set() } : {
           bots: new Set(store.bots.filter((bot) => visibleNow.bot(bot.id)).map((bot) => bot.id)),
           groups: new Set(store.groups.filter((group) => visibleNow.group(group.id)).map((group) => group.id)),
@@ -16008,11 +16009,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       if (resumed) {
         for (const buffered of replayBuffer) {
           if (buffered.seq <= since || !wants(client, buffered.kind)) continue;
-          const frame = client.admin
-            ? buffered.frame
-            : buffered.payload
-              ? memberFrame(client, buffered.seq, buffered.payload, buffered.clientFrame)
-              : buffered.clientFrame;
+          const frame = buffered.payload ? sseClientFrame(client, buffered.seq, buffered.payload, buffered.frame, buffered.clientFrame) : (client.admin ? buffered.frame : buffered.clientFrame);
           if (frame) res.write(frame);
         }
       }

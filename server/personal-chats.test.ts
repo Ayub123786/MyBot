@@ -14,6 +14,9 @@ import {
   ownPersonalTask,
   personalAudiencesFor,
   personalPersonKey,
+  personalRoomModel,
+  personalRoomOwner,
+  personalSseFrame,
   personalThreadOwner,
   personalTurnModel,
   resolvePersonalBotDefaults,
@@ -458,5 +461,72 @@ describe("personal multi-user chat isolation", () => {
     expect(aliceBot.modelSelection).toEqual({ instanceId: "geminiApi", model: "gemini-3.5-flash-lite" });
     expect(userKeys.botModelFor("email:alice@gmail.com", aliceBot.id)).toEqual({ instanceId: "geminiApi", model: "gemini-3.5-flash-lite" });
     expect(store.bot(aliceBot.id)?.modelSelection).toEqual({ instanceId: "", model: "" });
+  });
+
+  it("uses personal bot models in group rooms (Deal Room) and projects SSE bot updates per user", () => {
+    const dir = makeTempDir();
+    const starters = new ThreadStarters(join(dir, "thread-starters.json"));
+    const userKeys = new UserKeyStore(dir);
+    userKeys.update("email:alice@gmail.com", { keys: { gemini: "AIza-alice" } });
+    userKeys.setBotModel("email:alice@gmail.com", "risk-officer", { instanceId: "geminiApi", model: "gemini-3.5-flash" });
+
+    const alice = sessionAuth("alice@gmail.com", ["admin", "client"]);
+    const aliceKey = personalPersonKey(alice)!;
+    const bob = sessionAuth("bob@gmail.com", ["admin", "client"]);
+    const bobKey = personalPersonKey(bob)!;
+    starters.set("room-thread-1", aliceKey);
+    starters.set("alice-dm", aliceKey);
+    starters.set("bob-dm", bobKey);
+
+    const instances = [
+      { instanceId: "claude", driverKind: "claudeAgent", models: { default: "claude-sonnet-5", options: [] }, snapshot: { state: "unavailable" } },
+      { instanceId: "geminiApi", driverKind: "openai-compat", models: { default: "gemini-3.5-flash-lite", options: [{ id: "gemini-3.5-flash", label: "Gemini 3.5 Flash" }] }, snapshot: { state: "unavailable" } },
+    ];
+    const lookup = {
+      enabled: true,
+      ownerForSender: (sender?: { id?: string } | null) => userKeys.ownerForSender(sender),
+      projectInstances: <T extends { instanceId: string; driverKind?: string; snapshot?: unknown; url?: string }>(owner: string | null, list: T[]) =>
+        userKeys.projectInstances(owner, list),
+      resolveBotModel: (owner: string | null, botId: string, list: typeof instances) =>
+        userKeys.resolveBotModel(owner, botId, list),
+      starters,
+      messagesFor: (threadId: string) => threadId === "room-thread-1"
+        ? [{ role: "user", kind: "text", text: "Assess risk", sender: { id: aliceKey } }]
+        : [],
+      nobodyKey: "p_nobody0000000000000000",
+      instances: () => instances,
+    };
+
+    const rawClaude = { instanceId: "claude", model: "claude-sonnet-5" };
+    expect(personalRoomOwner("room-thread-1", undefined, lookup)).toBe("email:alice@gmail.com");
+    expect(personalRoomModel("risk-officer", "room-thread-1", rawClaude, lookup)).toEqual({ instanceId: "geminiApi", model: "gemini-3.5-flash" });
+
+    // Even when store broadcasts a raw "claude" bot frame when Risk Officer goes busy/idle,
+    // SSE projects Alice's gemini-3.5-flash and leaves Bob (no API key) with an empty model selection.
+    const sseRaw = {
+      kind: "bot",
+      bot: {
+        id: "risk-officer",
+        threadId: "bob-dm",
+        mainThreadId: "bob-dm",
+        modelSelection: rawClaude,
+        busy: true,
+        tasks: [{ threadId: "alice-dm", createdAt: 10 }, { threadId: "bob-dm", createdAt: 20 }],
+        messages: [{ id: "m1", role: "user", text: "Bob private message" }],
+      },
+    };
+    const aliceSse = personalSseFrame(7, "stream1", sseRaw, "email:alice@gmail.com", lookup);
+    expect(aliceSse).not.toBeNull();
+    const aliceParsed = JSON.parse(aliceSse!.split("data: ")[1]!) as { bot: { modelSelection: unknown; threadId: string; tasks: Array<{ threadId: string }>; messages: unknown[] } };
+    expect(aliceParsed.bot.modelSelection).toEqual({ instanceId: "geminiApi", model: "gemini-3.5-flash" });
+    expect(aliceParsed.bot.threadId).toBe("alice-dm");
+    expect(aliceParsed.bot.tasks.map((t) => t.threadId)).toEqual(["alice-dm"]);
+    expect(aliceParsed.bot.messages).toEqual([]);
+
+    const carolSse = personalSseFrame(8, "stream1", sseRaw, "email:carol@gmail.com", lookup);
+    const carolParsed = JSON.parse(carolSse!.split("data: ")[1]!) as { bot: { modelSelection: unknown; tasks: unknown[]; messages: unknown[] } };
+    expect(carolParsed.bot.modelSelection).toEqual({ instanceId: "", model: "" });
+    expect(carolParsed.bot.tasks).toEqual([]);
+    expect(carolParsed.bot.messages).toEqual([]);
   });
 });
