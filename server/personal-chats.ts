@@ -193,3 +193,18 @@ export function createPersonalModelHelpers(deps: {
   });
   return { resolveForAuth, setPersonalBotModel, turnLookup };
 }
+
+export async function resolvePersonalBotDefaults<T extends { profile?: { modelSelection?: unknown } }>(
+  enabled: boolean,
+  auth: RequestAuth,
+  rawDefaults: T,
+  resolveForAuth: (auth: RequestAuth) => Promise<(botId: string) => ModelSelection>,
+  defaultSelection: () => Promise<ModelSelection>,
+): Promise<{ defaults: T; modelSelection: ModelSelection }> {
+  const defaults = structuredClone(rawDefaults);
+  if (enabled && userKeyOwner(auth)) {
+    if (defaults.profile) delete defaults.profile.modelSelection;
+    return { defaults, modelSelection: (await resolveForAuth(auth))("") };
+  }
+  return { defaults, modelSelection: await defaultSelection() };
+}

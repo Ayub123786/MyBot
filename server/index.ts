@@ -478,7 +478,7 @@ import type { WebhookTrigger } from "../shared/webhooks.ts";
 import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { AGENTS_PROXY_ENV, agentsProxyLaunch, agentsToolBridgeEnv, applyAgentsBridge, bridgedToolTitle, turnEngine } from "./agents-bridge-switch.ts";
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
-import { createDatabaseRoutes, flushSupabaseSync, initSupabasePersistence, queueSupabaseConfigSync, queueSupabaseEnvironmentIdSync, queueSupabaseThreadStartersSync, queueSupabaseUserKeysSync } from "./supabase.ts"; import { UserKeyStore } from "./user-keys.ts"; import { createUserKeyRoutes } from "./routes/user-keys.ts"; import { fetchPersonalCatalog } from "./drivers/openai-compat.ts"; import { createPersonalModelHelpers, personalAudiencesFor, personalPersonKey, personalThreadOwner, personalTurnModel, resolvePersonalThreadSend } from "./personal-chats.ts";
+import { createDatabaseRoutes, flushSupabaseSync, initSupabasePersistence, queueSupabaseConfigSync, queueSupabaseEnvironmentIdSync, queueSupabaseThreadStartersSync, queueSupabaseUserKeysSync } from "./supabase.ts"; import { UserKeyStore } from "./user-keys.ts"; import { createUserKeyRoutes } from "./routes/user-keys.ts"; import { fetchPersonalCatalog } from "./drivers/openai-compat.ts"; import { createPersonalModelHelpers, personalAudiencesFor, personalPersonKey, personalThreadOwner, personalTurnModel, resolvePersonalBotDefaults, resolvePersonalThreadSend } from "./personal-chats.ts";
 import { loadBundledSkills, loadUserSkills, mergeSkills, renderSkillInstructions, selectBundledSkills, skillsLibraryEnabled, readSkillLibraryIndex } from "./skill-library.ts";
 import { runSkillsLibraryBootSweep } from "./skills-library-migration.ts";
 import { installedPlaybookInstructions } from "./installed-playbooks.ts";
@@ -13233,7 +13233,7 @@ ROUTES.push(createBotCreateRoutes({
   maxWorkspaceBots: MAX_WORKSPACE_BOTS, cloudOwnerKey: CLOUD_OWNER_KEY,
   hostedModels, cloudRoutineAuthors,
   routines: () => routines,
-  storedAvatarExists, defaultSelection, checkedModelSelection, cloudOwnerSession, wireBot,
+  storedAvatarExists, defaultSelection, checkedModelSelection, cloudOwnerSession, wireBot, personalChatsEnabled, resolvePersonalBotModel: async (auth, botId) => (await resolveModelForAuth(auth))(botId), setPersonalBotModel,
 }));
 ROUTES.push(createBotSettingsRoutes({
   store, cfg, registry, commandAllowlist, commandAllowlistDrivers: COMMAND_ALLOWLIST_DRIVERS,
@@ -16099,11 +16099,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
       return json(res, 200, { section: name, sections: store.sections, bots: result.bots.map(wireBot) });
     }
     if (method === "GET" && path === "/api/bot-defaults") {
-      return json(res, 200, {
-        defaults: structuredClone(cfg.newBotDefaults ?? newBotDefaultsSchema.parse({})),
-        modelSelection: await defaultSelection(),
-        suggestedName: pickBotName(store.bots.map(bot => bot.name)),
-      });
+      const payload = await resolvePersonalBotDefaults(personalChatsEnabled, auth, cfg.newBotDefaults ?? newBotDefaultsSchema.parse({}), resolveModelForAuth, defaultSelection);
+      return json(res, 200, { ...payload, suggestedName: pickBotName(store.bots.map(bot => bot.name)) });
     }
     if (method === "POST" && path === "/api/bot-defaults/skills/preview") {
       const checked = z.object({ source: z.string().min(1).max(2000) }).strict().safeParse(await readBody(req));

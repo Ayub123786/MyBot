@@ -45,6 +45,15 @@ describe("configured bot creation", () => {
     expect(f.bodies[1]).not.toHaveProperty("toolScope");
   });
 
+  it("omits empty modelSelection and requireAvailableModel when no engine is configured yet", async () => {
+    const f = fixture("ask");
+    const result = await createConfiguredBot(f.draft, f.request, persistBotUpdate, f.approvals);
+    expect(f.bodies[0]).not.toHaveProperty("modelSelection");
+    expect(f.bodies[0]).not.toHaveProperty("requireAvailableModel");
+    expect(f.bodies[1]).not.toHaveProperty("modelSelection");
+    expect(result.bot.name).toBe("Fixture");
+  });
+
   it("keeps the server-completed workspace effort when applying draft settings", async () => {
     const selection = { instanceId: "claude", model: "sonnet", effort: "high" as const };
     const f = fixture("ask", 0, selection);

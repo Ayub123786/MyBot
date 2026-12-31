@@ -30,14 +30,24 @@ export interface BotCreateRouteDeps {
   desktopManaged: boolean;
   maxWorkspaceBots: number;
   cloudOwnerKey: string | null;
+  personalChatsEnabled?: boolean;
   hostedModels: ReturnType<typeof hostedModelPolicy>;
   cloudRoutineAuthors: ReturnType<typeof createCloudRoutineAuthors> | null;
   routines(): RoutineManager | null;
   storedAvatarExists(avatarUrl: string): boolean;
   defaultSelection(): Promise<ModelSelection>;
+  resolvePersonalBotModel?(auth: RequestAuth, botId: string): Promise<ModelSelection>;
+  setPersonalBotModel?(auth: RequestAuth, botId: string, selection: ModelSelection): void;
   checkedModelSelection(raw: unknown, current?: { selection: ModelSelection; busy: boolean }, requireAvailableModel?: boolean): ModelSelectionCheck;
   cloudOwnerSession(auth: RequestAuth): boolean;
   wireBot(bot: BotRecord): WireBot;
+}
+
+function isEmptyModelSelection(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const value = raw as { instanceId?: unknown; model?: unknown };
+  return typeof value.instanceId === "string" && !value.instanceId.trim()
+    && typeof value.model === "string" && !value.model.trim();
 }
 
 const OWN_ID = /^[\w-]{8,128}$/;
@@ -62,6 +72,7 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
     store, cfg, presetStore, orgInstallStatuses,
     hostedWorkspace: HOSTED_WORKSPACE, hostedFullAccessRefusal: HOSTED_FULL_ACCESS_REFUSAL, desktopManaged: DESKTOP_MANAGED,
     maxWorkspaceBots: MAX_WORKSPACE_BOTS, cloudOwnerKey: CLOUD_OWNER_KEY,
+    personalChatsEnabled, resolvePersonalBotModel, setPersonalBotModel,
     hostedModels, cloudRoutineAuthors,
     storedAvatarExists, defaultSelection, checkedModelSelection, cloudOwnerSession, wireBot,
   } = deps;
@@ -75,7 +86,15 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       const kept = keptBotIds(body, store);
       if ("error" in kept) return json(res, kept.error.includes("already") ? 409 : 400, { error: kept.error });
       const { id: _id, threadId: _threadId, ...rest } = body;
-      body = rest;
+      const cleanRest: Record<string, unknown> = { ...rest };
+      if (isEmptyModelSelection(cleanRest.modelSelection)) {
+        if (cleanRest.requireAvailableModel === true) {
+          return json(res, 400, { error: "modelSelection.instanceId is required" });
+        }
+        delete cleanRest.modelSelection;
+      }
+      body = cleanRest;
+      const personalWeb = Boolean(personalChatsEnabled && auth.kind === "session" && auth.session.email?.trim());
       const template = resolveBotCreationDefaults(cfg.newBotDefaults, body);
       const settings = template.profile;
       if (auth.kind === "session" && !auth.scopes.includes("admin")) {
@@ -142,7 +161,9 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       }
       let selection: ModelSelection;
       if (body.modelSelection === undefined) {
-        selection = await defaultSelection();
+        selection = personalWeb && resolvePersonalBotModel
+          ? await resolvePersonalBotModel(auth, "")
+          : await defaultSelection();
       } else {
         const checked = checkedModelSelection(body.modelSelection, undefined, body.requireAvailableModel === true);
         if (!checked.ok) return json(res, checked.status, { error: checked.error });
@@ -158,7 +179,8 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       if (created && !created.ok) return json(res, 400, { error: created.error });
       // Checked again beside the synchronous write: an await above let another request take the same id.
       if (kept.id && "error" in keptBotIds(kept, store)) return json(res, 409, { error: "a bot with this id already exists here" });
-      const bot = store.createBot({ ...profile.patch, soul: settings.soul, section, modelSelection: selection,
+      const storedSelection = personalWeb ? { instanceId: "", model: "" } : selection;
+      const bot = store.createBot({ ...profile.patch, soul: settings.soul, section, modelSelection: storedSelection,
         toolScope: settings.toolScope ?? undefined,
         ...(created?.ok ? { visibility: created.visibility } : {}) }, kept.id ? { ...kept, seedMessages: false } : {});
       const createdRoutines: Array<{ id: string; enabled: boolean }> = [];
@@ -224,10 +246,14 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
         try { routines!.update(routine.id, { enabled: true }); }
         catch { warnings.push(`Bot created; routine ${routine.id} could not be activated.`); }
       }
+      if (personalWeb && setPersonalBotModel && selection.instanceId && selection.model) {
+        setPersonalBotModel(auth, bot.id, selection);
+      }
       return json(res, 201, {
         ...(warnings.length ? { warnings } : {}),
         bot: {
           ...wireBot(bot),
+          ...(personalWeb ? { modelSelection: selection } : {}),
           messages: store.messagesFor(bot.threadId),
           activeLeafId: store.activeLeaf(bot.threadId),
         },

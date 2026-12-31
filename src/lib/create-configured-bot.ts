@@ -26,13 +26,16 @@ export async function createConfiguredBot(
   visibility?: BotVisibility,
 ): Promise<{ bot: Bot; warnings: string[] }> {
   const template = await preparedBotTemplate(draft);
-  const { chiefOfStaff, managedSections, toolScope, ...profile } = template.profile;
+  const { chiefOfStaff, managedSections, toolScope, modelSelection: draftModelSelection, ...profile } = template.profile;
   if (!profile.name?.trim()) throw new Error("Give the bot a name");
+  const hasDraftModel = Boolean(draftModelSelection?.instanceId?.trim() && draftModelSelection?.model?.trim());
   const preset = draft.preset;
   const response = await request<{ bot: Bot }>("/api/bots", {
     method: "POST", body: JSON.stringify({ name: profile.name, title: profile.title,
-      description: profile.description, modelSelection: profile.modelSelection, section: profile.section,
-      requireAvailableModel: true, useDefaults: false, ...(visibility !== undefined ? { visibility } : {}),
+      description: profile.description,
+      ...(hasDraftModel ? { modelSelection: draftModelSelection, requireAvailableModel: true } : {}),
+      section: profile.section,
+      useDefaults: false, ...(visibility !== undefined ? { visibility } : {}),
       ...(Object.hasOwn(template.profile, "toolScope") ? { settings: { toolScope } } : {}),
       ...(preset ? { preset: preset.id } : {}) }),
   });
@@ -41,8 +44,15 @@ export async function createConfiguredBot(
   const warnings: string[] = [];
   try {
     // The create endpoint already validated the model and effort defaults; never overwrite them with the raw draft.
-    const patched = await update(bot.id, { ...profile, modelSelection: bot.modelSelection, ...draft.consent }, new AbortController().signal,
-      request, approvals, bot);
+    const hasBotModel = Boolean(bot.modelSelection?.instanceId?.trim() && bot.modelSelection?.model?.trim());
+    const patched = await update(
+      bot.id,
+      { ...profile, ...(hasBotModel ? { modelSelection: bot.modelSelection } : {}), ...draft.consent },
+      new AbortController().signal,
+      request,
+      approvals,
+      bot,
+    );
     bot = { ...bot, ...patched };
     if (profile.approvalMode === "full" || profile.approvalMode === "custom") {
       if (patched.approvalMode !== profile.approvalMode) {

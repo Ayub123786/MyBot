@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { VisibleSet } from "./bot-visibility.ts";
 import { createDealRoutes } from "./routes/deals.ts";
+import { createBotCreateRoutes } from "./routes/bots-create.ts";
+import type { BotRecord, Store } from "./store.ts";
 import { dispatchRoutes } from "./routes/table.ts";
 import { createThreadRoutes } from "./routes/threads.ts";
 import { createTaskRoutes } from "./routes/tasks.ts";
@@ -14,6 +16,7 @@ import {
   personalPersonKey,
   personalThreadOwner,
   personalTurnModel,
+  resolvePersonalBotDefaults,
   resolvePersonalThreadSend,
 } from "./personal-chats.ts";
 import { UserKeyStore } from "./user-keys.ts";
@@ -340,5 +343,120 @@ describe("personal multi-user chat isolation", () => {
     expect(personalTurnModel("fig", "carol-fig-thread", undefined, sharedFallback, modelDeps)).toEqual({ instanceId: "", model: "" });
     // Bob saved an OpenAI key -> defaults to OpenAI gpt-5 instead of Alice's gemini-3.5-flash-lite.
     expect(personalTurnModel("fig", "bob-fig-thread", undefined, sharedFallback, modelDeps)).toEqual({ instanceId: "openai", model: "gpt-5" });
+  });
+
+  it("isolates bot defaults and POST /api/bots creation when a user has no API key or has a personal key", async () => {
+    const dir = makeTempDir();
+    const userKeys = new UserKeyStore(dir);
+    userKeys.update("email:alice@gmail.com", { keys: { gemini: "AIza-alice" } });
+    const carol = sessionAuth("carol@gmail.com", ["admin", "client"]);
+    const alice = sessionAuth("alice@gmail.com", ["admin", "client"]);
+
+    const instances = [
+      { instanceId: "geminiApi", driverKind: "openai-compat", models: { default: "gemini-3.5-flash-lite", options: [] }, snapshot: { state: "unavailable" } },
+    ];
+    const resolveForAuth = async (auth: RequestAuth) => {
+      const owner = auth.kind === "session" && auth.session.email ? `email:${auth.session.email}` : null;
+      return (botId: string) => userKeys.resolveBotModel(owner, botId, instances);
+    };
+
+    const sharedDefaults = { profile: { modelSelection: { instanceId: "geminiApi", model: "gemini-2.5-flash-lite" } }, memory: {}, skills: [], routines: [] };
+    const carolDefaults = await resolvePersonalBotDefaults(true, carol, sharedDefaults, resolveForAuth, async () => ({ instanceId: "geminiApi", model: "gemini-2.5-flash-lite" }));
+    expect(carolDefaults.defaults.profile.modelSelection).toBeUndefined();
+    expect(carolDefaults.modelSelection).toEqual({ instanceId: "", model: "" });
+
+    const aliceDefaults = await resolvePersonalBotDefaults(true, alice, sharedDefaults, resolveForAuth, async () => ({ instanceId: "geminiApi", model: "gemini-2.5-flash-lite" }));
+    expect(aliceDefaults.defaults.profile.modelSelection).toBeUndefined();
+    expect(aliceDefaults.modelSelection).toEqual({ instanceId: "geminiApi", model: "gemini-3.5-flash-lite" });
+
+    const bots: BotRecord[] = [];
+    const store = {
+      bots,
+      sections: [],
+      bot: (id: string) => bots.find((b) => b.id === id),
+      botByThread: () => undefined,
+      groupByThread: () => undefined,
+      createBot: (input: { name?: string; soul?: string; section?: string; modelSelection: { instanceId: string; model: string } }) => {
+        const id = `bot-${bots.length + 1}`;
+        const bot = {
+          id, threadId: `thread-${bots.length + 1}`, name: input.name ?? id, title: "", description: "",
+          soul: input.soul ?? "", color: "green" as const, section: input.section,
+          modelSelection: input.modelSelection, createdAt: Date.now(),
+        } as BotRecord;
+        bots.push(bot);
+        return bot;
+      },
+      patchBot: (id: string, patch: Record<string, unknown>) => {
+        const bot = bots.find((b) => b.id === id);
+        if (bot) Object.assign(bot, patch);
+        return bot;
+      },
+      deleteBot: (id: string) => {
+        const idx = bots.findIndex((b) => b.id === id);
+        if (idx >= 0) bots.splice(idx, 1);
+      },
+      messagesFor: () => [],
+      activeLeaf: () => null,
+    } as unknown as Store;
+    const routes = [createBotCreateRoutes({
+      store,
+      cfg: {},
+      presetStore: { resolve: () => null },
+      orgInstallStatuses: () => new Map(),
+      hostedWorkspace: false,
+      hostedFullAccessRefusal: "blocked",
+      desktopManaged: false,
+      maxWorkspaceBots: 20,
+      cloudOwnerKey: null,
+      personalChatsEnabled: true,
+      hostedModels: undefined as never,
+      cloudRoutineAuthors: null,
+      routines: () => null,
+      storedAvatarExists: () => true,
+      defaultSelection: async () => ({ instanceId: "", model: "" }),
+      resolvePersonalBotModel: async (auth, botId) => (await resolveForAuth(auth))(botId),
+      setPersonalBotModel: (auth, botId, selection) => {
+        if (auth.kind === "session" && auth.session.email) userKeys.setBotModel(`email:${auth.session.email}`, botId, selection);
+      },
+      checkedModelSelection: (raw, _current, requireAvailableModel) => {
+        const val = raw as { instanceId?: string; model?: string };
+        if (!val?.instanceId?.trim() || !val?.model?.trim()) return { ok: false, status: 400, error: "modelSelection.instanceId is required" };
+        if (requireAvailableModel && val.instanceId !== "geminiApi") return { ok: false, status: 400, error: "unavailable" };
+        return { ok: true, selection: { instanceId: val.instanceId, model: val.model } };
+      },
+      cloudOwnerSession: () => false,
+      wireBot: (bot) => ({ id: bot.id, threadId: bot.threadId, name: bot.name, title: bot.title, description: bot.description, color: bot.color, avatarUrl: "", section: bot.section, modelSelection: bot.modelSelection, notifications: true, unread: false, createdAt: bot.createdAt }),
+    })];
+
+    const callCreate = async (auth: RequestAuth, body: unknown) => {
+      let status = 0;
+      let answer: unknown;
+      const handled = await dispatchRoutes(routes, {
+        req: { headers: {} } as never,
+        res: {} as never,
+        url: new URL("http://127.0.0.1/api/bots"),
+        path: "/api/bots",
+        method: "POST",
+        auth,
+        json: (_res, code, payload) => { status = code; answer = payload; return true; },
+        readBody: async () => body,
+      });
+      expect(handled).toBe(true);
+      return { status, body: answer as Record<string, unknown> };
+    };
+
+    const carolCreated = await callCreate(carol, { name: "Carol Bot", modelSelection: { instanceId: "", model: "" }, useDefaults: false });
+    expect(carolCreated.status).toBe(201);
+    expect((carolCreated.body.bot as { modelSelection: unknown }).modelSelection).toEqual({ instanceId: "", model: "" });
+
+    const requiredEmpty = await callCreate(carol, { name: "Fail Bot", modelSelection: { instanceId: "", model: "" }, requireAvailableModel: true, useDefaults: false });
+    expect(requiredEmpty.status).toBe(400);
+
+    const aliceCreated = await callCreate(alice, { name: "Alice Bot", useDefaults: false });
+    expect(aliceCreated.status).toBe(201);
+    const aliceBot = aliceCreated.body.bot as { id: string; modelSelection: unknown };
+    expect(aliceBot.modelSelection).toEqual({ instanceId: "geminiApi", model: "gemini-3.5-flash-lite" });
+    expect(userKeys.botModelFor("email:alice@gmail.com", aliceBot.id)).toEqual({ instanceId: "geminiApi", model: "gemini-3.5-flash-lite" });
+    expect(store.bot(aliceBot.id)?.modelSelection).toEqual({ instanceId: "", model: "" });
   });
 });
