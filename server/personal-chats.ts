@@ -1,6 +1,8 @@
 import { memberAudience, roomAudience, type Audience } from "./audience.ts";
 import type { ThreadAudiences, Viewer } from "./bot-visibility.ts";
+import type { ModelCatalog, ModelSelection } from "./contracts.ts";
 import { personKey } from "./person-key.ts";
+import { userKeyOwner, type PersonalKeyProvider, type UserKeyStore } from "./user-keys.ts";
 import type { RequestAuth } from "./request-auth.ts";
 
 const KEY = /^p_[\w-]{22}$/;
@@ -62,6 +64,8 @@ export interface ProjectedTaskLike {
   closedBy?: unknown;
   routineRunId?: unknown;
   openedBy?: unknown;
+  modelSelection?: ModelSelection;
+  followsBotModel?: boolean;
   private?: true;
 }
 
@@ -119,4 +123,73 @@ export function resolvePersonalThreadSend(
     }
   }
   return { ok: false, status: 403, error: "You can only message your own conversations." };
+}
+
+export interface PersonalModelLookup {
+  enabled: boolean;
+  ownerForSender(sender?: { id?: string } | null): string | null;
+  projectInstances<T extends { instanceId: string; driverKind?: string; snapshot?: unknown; url?: string }>(owner: string | null, instances: T[]): T[];
+  resolveBotModel(owner: string | null, botId: string, instances: ReadonlyArray<{ instanceId: string; driverKind?: string; models?: ModelCatalog; snapshot?: unknown; url?: string }>): ModelSelection;
+  starters: { get(threadId: string): string | undefined };
+  messagesFor: (threadId: string) => ReadonlyArray<{ role?: string; sender?: { id?: string } }>;
+  nobodyKey: string;
+  instances: () => ReadonlyArray<{ instanceId: string; driverKind?: string; models?: ModelCatalog; snapshot?: unknown; url?: string }>;
+}
+
+export function personalTurnModel(
+  botId: string,
+  threadId: string,
+  taskModel: ModelSelection | undefined,
+  fallbackSelection: ModelSelection,
+  deps: PersonalModelLookup,
+): ModelSelection {
+  if (!deps.enabled) return taskModel ?? fallbackSelection;
+  const senderKey = personalThreadOwner(threadId, deps);
+  const owner = senderKey ? deps.ownerForSender({ id: senderKey }) : null;
+  if (!owner) {
+    return senderKey ? { instanceId: "", model: "" } : (taskModel ?? fallbackSelection);
+  }
+  const all = deps.instances();
+  if (taskModel) {
+    const projected = deps.projectInstances(owner, [...all]);
+    const target = projected.find((inst) => inst.instanceId === taskModel.instanceId);
+    const snap = target?.snapshot as { state?: unknown; authenticated?: unknown } | undefined;
+    if (snap?.state === "available" && snap.authenticated !== false) return taskModel;
+  }
+  return deps.resolveBotModel(owner, botId, all);
+}
+
+export function createPersonalModelHelpers(deps: {
+  enabled: boolean;
+  userKeys: UserKeyStore;
+  fetchPersonalCatalog: (input: { provider: PersonalKeyProvider; key: string; url: string }) => Promise<ModelCatalog | null>;
+  readCompatBaseUrl: () => string;
+  describeInstances: () => Promise<ReadonlyArray<{ instanceId: string; driverKind?: string; models?: ModelCatalog; snapshot?: unknown; url?: string }>>;
+  liveInstances: () => ReadonlyArray<{ instanceId: string; driverKind?: string; models?: ModelCatalog; snapshot?: unknown; url?: string }>;
+  starters: { get(threadId: string): string | undefined };
+  messagesFor: (threadId: string) => ReadonlyArray<{ role?: string; sender?: { id?: string } }>;
+  nobodyKey: () => string;
+}) {
+  const resolveForAuth = async (auth: RequestAuth) => {
+    const owner = userKeyOwner(auth);
+    const raw = await deps.describeInstances();
+    if (owner) await deps.userKeys.refreshCatalogs(owner, deps.fetchPersonalCatalog, { readCompatBaseUrl: deps.readCompatBaseUrl });
+    const projected = owner ? deps.userKeys.projectInstances(owner, raw) : raw;
+    return (botId: string) => deps.userKeys.resolveBotModel(owner, botId, projected);
+  };
+  const setPersonalBotModel = (auth: RequestAuth, botId: string, selection: ModelSelection) => {
+    const owner = userKeyOwner(auth);
+    if (owner) deps.userKeys.setBotModel(owner, botId, selection);
+  };
+  const turnLookup = (): PersonalModelLookup => ({
+    enabled: deps.enabled,
+    ownerForSender: (s) => deps.userKeys.ownerForSender(s),
+    projectInstances: (o, list) => deps.userKeys.projectInstances(o, list),
+    resolveBotModel: (o, b, list) => deps.userKeys.resolveBotModel(o, b, list),
+    starters: deps.starters,
+    messagesFor: deps.messagesFor,
+    nobodyKey: deps.nobodyKey(),
+    instances: deps.liveInstances,
+  });
+  return { resolveForAuth, setPersonalBotModel, turnLookup };
 }

@@ -163,6 +163,19 @@ describe("UserKeyStore & owner isolation", () => {
       ["meta", "meta-live-default"],
     ]);
 
+    // Per-user bot model choices persist cleanly and never expose unconfigured providers to another user.
+    const modelStore = new UserKeyStore(makeTempDir());
+    const catalogInstances = [
+      { instanceId: "geminiApi", driverKind: "openai-compat", models: { default: "gemini-3.5-flash", options: [] }, snapshot: { state: "unavailable" } },
+      { instanceId: "openai", driverKind: "openai-compat", models: { default: "gpt-5", options: [] }, snapshot: { state: "unavailable" } },
+    ];
+    expect(modelStore.resolveBotModel("email:empty@gmail.com", "fig", catalogInstances)).toEqual({ instanceId: "", model: "" });
+    modelStore.update("email:bob@gmail.com", { keys: { openai: "sk-bob-openai" } });
+    expect(modelStore.resolveBotModel("email:bob@gmail.com", "fig", catalogInstances)).toEqual({ instanceId: "openai", model: "gpt-5" });
+    modelStore.setBotModel("email:bob@gmail.com", "fig", { instanceId: "openai", model: "gpt-5-mini" });
+    const reloadedModels = new UserKeyStore(modelStore.filePath.replace(/[\\/]user-keys\.json$/, ""));
+    expect(reloadedModels.botModelFor("email:bob@gmail.com", "fig")).toEqual({ instanceId: "openai", model: "gpt-5-mini" });
+
     // Reload from disk verifies durability.
     const reloaded = new UserKeyStore(dir);
     expect(reloaded.keyFor(aliceOwner, "gemini")).toBe("AIza-alice-secret-1");

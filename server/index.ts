@@ -478,7 +478,7 @@ import type { WebhookTrigger } from "../shared/webhooks.ts";
 import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { AGENTS_PROXY_ENV, agentsProxyLaunch, agentsToolBridgeEnv, applyAgentsBridge, bridgedToolTitle, turnEngine } from "./agents-bridge-switch.ts";
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
-import { createDatabaseRoutes, flushSupabaseSync, initSupabasePersistence, queueSupabaseConfigSync, queueSupabaseEnvironmentIdSync, queueSupabaseThreadStartersSync, queueSupabaseUserKeysSync } from "./supabase.ts"; import { UserKeyStore } from "./user-keys.ts"; import { createUserKeyRoutes } from "./routes/user-keys.ts"; import { fetchPersonalCatalog } from "./drivers/openai-compat.ts"; import { personalAudiencesFor, personalPersonKey, personalThreadOwner, resolvePersonalThreadSend } from "./personal-chats.ts";
+import { createDatabaseRoutes, flushSupabaseSync, initSupabasePersistence, queueSupabaseConfigSync, queueSupabaseEnvironmentIdSync, queueSupabaseThreadStartersSync, queueSupabaseUserKeysSync } from "./supabase.ts"; import { UserKeyStore } from "./user-keys.ts"; import { createUserKeyRoutes } from "./routes/user-keys.ts"; import { fetchPersonalCatalog } from "./drivers/openai-compat.ts"; import { createPersonalModelHelpers, personalAudiencesFor, personalPersonKey, personalThreadOwner, personalTurnModel, resolvePersonalThreadSend } from "./personal-chats.ts";
 import { loadBundledSkills, loadUserSkills, mergeSkills, renderSkillInstructions, selectBundledSkills, skillsLibraryEnabled, readSkillLibraryIndex } from "./skill-library.ts";
 import { runSkillsLibraryBootSweep } from "./skills-library-migration.ts";
 import { installedPlaybookInstructions } from "./installed-playbooks.ts";
@@ -787,7 +787,7 @@ bindDecisionRetention(() => decisionRetentionDays(cfg.decisions?.retentionDays))
 bindSafetyFloor(() => cfg);
 const decider = createDecider({ config: () => cfg, dataDir: DATA_DIR });
 const customDomainVerifier = createCustomDomainVerifier({ environmentId: ENVIRONMENT_ID });
-const emailSignIn = createEmailSignIn({ allow: signInAllowList }); const personalChatsEnabled = !CLOUD_HOME && !HOSTED_WORKSPACE && (emailSignIn.googleEnabled() || process.env.OMB_ISOLATE_USER_CHATS === "1"); const personalChatDeps = () => ({ starters: threadStarters, messagesFor: (id: string) => store.messagesFor(id), groupByThread: (id: string) => store.groupByThread(id), nobodyKey: CLOUD_NOBODY_KEY });
+const emailSignIn = createEmailSignIn({ allow: signInAllowList }); const personalChatsEnabled = !CLOUD_HOME && !HOSTED_WORKSPACE && (emailSignIn.googleEnabled() || process.env.OMB_ISOLATE_USER_CHATS === "1"); const personalChatDeps = () => ({ starters: threadStarters, messagesFor: (id: string) => store.messagesFor(id), groupByThread: (id: string) => store.groupByThread(id), nobodyKey: CLOUD_NOBODY_KEY }); const { resolveForAuth: resolveModelForAuth, setPersonalBotModel, turnLookup: personalModelDeps } = createPersonalModelHelpers({ enabled: personalChatsEnabled, userKeys, fetchPersonalCatalog, readCompatBaseUrl: () => cfg.openaiCompat?.url ?? "", describeInstances: () => registry.describe(), liveInstances: () => registry.instances().map((inst) => ({ instanceId: inst.instanceId, driverKind: inst.driverKind, models: inst.models, snapshot: registry.lastSnapshot(inst.instanceId) })), starters: threadStarters, messagesFor: (id) => store.messagesFor(id), nobodyKey: () => CLOUD_NOBODY_KEY });
 const passwordSignIn = createPasswordSignIn();
 const accountAuthHandler = createAccountAuthHandler({
   cloudHome: Boolean(CLOUD_HOME), hostedWorkspace: HOSTED_WORKSPACE, remoteAccessRefusal: () => managedPolicy.remoteAccessRefusal(),
@@ -3005,9 +3005,7 @@ function threadModelGivingWay(botId: string, threadId: string): ModelSelection |
   }) ? own : null;
 }
 
-function turnSelection(botId: string, threadId: string): ModelSelection | undefined {
-  return threadModelGivingWay(botId, threadId) ? store.bot(botId)?.modelSelection : store.projectBotForTask(botId, threadId)?.modelSelection;
-}
+function turnSelection(botId: string, threadId: string): ModelSelection | undefined { const base = threadModelGivingWay(botId, threadId) ? store.bot(botId)?.modelSelection : store.projectBotForTask(botId, threadId)?.modelSelection; return base ? personalTurnModel(botId, threadId, store.taskByThread(botId, threadId)?.modelSelection, base, personalModelDeps()) : base; }
 
 function modelName(selection: ModelSelection): string {
   const instance = registry.get(selection.instanceId);
@@ -3016,6 +3014,7 @@ function modelName(selection: ModelSelection): string {
 }
 
 function healThreadModel(botId: string, threadId: string): void {
+  if (personalChatsEnabled && personalThreadOwner(threadId, personalChatDeps())) return;
   const bot = store.bot(botId);
   const own = threadModelGivingWay(botId, threadId);
   if (!bot || !own || bot.approvalGrant || threadBusy(botId, threadId)) return;
@@ -6510,8 +6509,8 @@ function turnProvider(bot: BotRecord, runOn?: RoutineRunOn, threadId?: string): 
 function computerPreviewBot(botId: string, url: URL): BotRecord | null {
   const threadId = url.searchParams.get("threadId");
   if (!threadId) return store.bot(botId);
-  const bot = store.projectBotForTask(botId, threadId);
-  if (!bot) throw Object.assign(new Error("no such task"), { status: 404 });
+  const rawBot = store.projectBotForTask(botId, threadId); if (!rawBot) throw Object.assign(new Error("no such task"), { status: 404 });
+  const bot = personalChatsEnabled ? { ...rawBot, modelSelection: personalTurnModel(botId, threadId, store.taskByThread(botId, threadId)?.modelSelection, rawBot.modelSelection, personalModelDeps()) } : rawBot;
   return directTurnBots.get(threadId) ?? bot;
 }
 
@@ -8159,8 +8158,8 @@ async function startTurn(
   }
   healThreadModel(botId, threadId);
   limitFailovers.restore(botId, threadId);
-  const bot = store.projectBotForTask(botId, threadId);
-  if (!bot) throw Object.assign(new Error("no such task"), { status: 404 });
+  const rawBot = store.projectBotForTask(botId, threadId); if (!rawBot) throw Object.assign(new Error("no such task"), { status: 404 });
+  const bot = personalChatsEnabled ? { ...rawBot, modelSelection: personalTurnModel(botId, threadId, store.taskByThread(botId, threadId)?.modelSelection, rawBot.modelSelection, personalModelDeps()) } : rawBot;
   if (bot.approvalGrant) {
     throw Object.assign(new Error("this bot's approval level is still being confirmed — try again"), { status: 409, code: "settling" });
   }
@@ -8200,11 +8199,9 @@ async function startTurn(
   const plan = turnSurfacePlan(bot, opts?.runOn, threadId);
   const instance = registry.get(bot.modelSelection.instanceId);
   if (!instance) {
+    if (!bot.modelSelection.instanceId) throw Object.assign(new Error("No API key — open Settings → API keys."), { status: 409 });
     if (removedComputerInstanceIds(cfg.instances).has(bot.modelSelection.instanceId)) void retryComputerEngineMove();
-    throw Object.assign(
-      new Error(`provider instance "${bot.modelSelection.instanceId}" is unavailable — pick another model in settings`),
-      { status: 409 },
-    );
+    throw Object.assign(new Error(`provider instance "${bot.modelSelection.instanceId}" is unavailable — pick another model in settings`), { status: 409 });
   }
   const policyRefusal = policyModelRefusal(instance);
   if (policyRefusal) throw Object.assign(new Error(policyRefusal), { status: 409, code: "managed_policy" });
@@ -13228,7 +13225,7 @@ ROUTES.push(createThreadRoutes({
   companionMutationToken: () => companionMutationToken,
   cliOwnerToken: () => cliOwnerToken,
   pageSize, messagePage, messageWindow, publicBotQueuedMessages, publicGroupState, wireBot,
-  botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo, coordinator, groupThreadIsWorking, personalViewer: (auth) => (personalChatsEnabled ? personalPersonKey(auth) : null), personalThreadOwner: (threadId) => personalThreadOwner(threadId, personalChatDeps()),
+  botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo, coordinator, groupThreadIsWorking, personalViewer: (auth) => (personalChatsEnabled ? personalPersonKey(auth) : null), personalThreadOwner: (threadId) => personalThreadOwner(threadId, personalChatDeps()), personalBotModelResolver: resolveModelForAuth,
 }));
 ROUTES.push(createBotCreateRoutes({
   store, cfg, presetStore, orgInstallStatuses,
@@ -13248,7 +13245,7 @@ ROUTES.push(createBotSettingsRoutes({
 ROUTES.push(createBotPatchRoutes({
   store, cfg, registry, sessions, browserRuntime, browserLive, memoryUpkeep, cacheKeepWarm, hostedModels, supportsApprovalMode,
   routines: () => routines, activeVpsThreads,
-  hostedWorkspace: HOSTED_WORKSPACE, hostedFullAccessRefusal: HOSTED_FULL_ACCESS_REFUSAL, desktopManaged: DESKTOP_MANAGED, maxWorkspaceBots: MAX_WORKSPACE_BOTS,
+  hostedWorkspace: HOSTED_WORKSPACE, hostedFullAccessRefusal: HOSTED_FULL_ACCESS_REFUSAL, desktopManaged: DESKTOP_MANAGED, maxWorkspaceBots: MAX_WORKSPACE_BOTS, personalChatsEnabled, setPersonalBotModel,
   broadcast, wireBot, publicGroupState, audienceChanged, storedAvatarExists, requestedTaskBot, threadBusy, activeGroupTurnForBot,
   checkedModelSelection, engineSwitchNeedsAsk, currentBrowserSession, interruptAllDirectThreads, cancelGroupTurnOperations,
   revokeInternalCapabilitiesForThread, runningTurnInstance, closeOpenApprovals, assertTeamComputerChangeIdle, forgetTemporaryBrowser,
@@ -13346,7 +13343,7 @@ ROUTES.push(createChannelRoutes({
 }));
 ROUTES.push(createTaskRoutes({
   store,
-  cloudHome: Boolean(CLOUD_HOME), personalChatsEnabled,
+  cloudHome: Boolean(CLOUD_HOME), personalChatsEnabled, resolvePersonalBotModel: async (auth, botId) => (await resolveModelForAuth(auth))(botId), setPersonalBotModel,
   desktopManaged: DESKTOP_MANAGED,
   hostedWorkspace: HOSTED_WORKSPACE,
   hostedFullAccessRefusal: HOSTED_FULL_ACCESS_REFUSAL,

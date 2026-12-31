@@ -350,6 +350,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{ methods: readonly string[]; path: Reg
   { methods: ["GET"], path: /^\/api\/today$/ },
   // configured-or-not booleans; the handler strips the few identifying fields for clients
   { methods: ["GET"], path: /^\/api\/config$/ },
+  // a user's own deals & data room workspace (isolated per signed-in user in routes/deals.ts)
+  { methods: ["GET", "POST", "PATCH", "DELETE"], path: /^\/api\/deals(?:\/.*)?$/ },
   // a person's own personal API keys (strictly isolated to the signed-in caller)
   { methods: ["GET", "PUT"], path: /^\/api\/user-keys$/ },
   { methods: ["POST"], path: /^\/api\/user-keys\/test$/ },

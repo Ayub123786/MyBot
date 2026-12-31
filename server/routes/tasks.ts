@@ -30,6 +30,8 @@ export interface TaskRouteDeps {
   cloudHome: boolean;
   /** When multi-user web sessions have private per-user chats (Google/Email web sign-in). */
   personalChatsEnabled?: boolean;
+  resolvePersonalBotModel?(auth: RequestAuth, botId: string): Promise<ModelSelection>;
+  setPersonalBotModel?(auth: RequestAuth, botId: string, selection: ModelSelection): void;
   /** The desktop app owns this server, so a loopback caller is its owner. */
   desktopManaged: boolean;
   /** A shared company workspace: Full access comes only from its operator. */
@@ -194,8 +196,9 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler {
       // Who opened it decides who may answer its cards on a shared workspace.
       if (auth.kind === "session") threadStarters.set(task.threadId, actorKey(auth));
       const updatedBot = store.bot(bot.id)!;
-      const responseBot = personalWeb ? { ...publicBot(updatedBot), threadId: task.threadId } : publicBot(updatedBot);
-      const responseTask = wireTask(task, updatedBot.modelSelection);
+      const personalModel = personalWeb && deps.resolvePersonalBotModel ? await deps.resolvePersonalBotModel(auth, bot.id) : undefined;
+      const responseBot = personalWeb ? { ...publicBot(updatedBot), threadId: task.threadId, ...(personalModel ? { modelSelection: personalModel } : {}) } : publicBot(updatedBot);
+      const responseTask = wireTask(task, personalModel ?? updatedBot.modelSelection);
       return json(res, 201, { bot: responseBot, task: personalWeb ? { ...responseTask, private: true as const } : responseTask });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/tasks\/delete$/);
@@ -235,7 +238,8 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler {
       if (!switched) return json(res, 404, { error: "no such task" });
       sawThread(threadId);
       const wiredSwitch = wireBot(switched);
-      const switchedSettings = { ...wiredSwitch, ...(personalWeb ? { threadId } : {}), tasks: wiredSwitch.tasks ?? [] };
+      const personalModel = personalWeb && deps.resolvePersonalBotModel ? await deps.resolvePersonalBotModel(auth, bot.id) : undefined;
+      const switchedSettings = { ...wiredSwitch, ...(personalWeb ? { threadId } : {}), ...(personalModel ? { modelSelection: personalModel } : {}), tasks: wiredSwitch.tasks ?? [] };
       // "0": settings only; a positive page: that tail; omitted: the whole thread (search hits can be older than a page).
       const responseBot = requestedMessages === "0"
         ? switchedSettings
@@ -383,11 +387,21 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler {
         }, patch.modelSelection, body.updateBotDefault === true, body.resetApprovalToAsk === true, body.requireAvailableModel === true);
         if (!checked.ok) return json(res, checked.status, { error: checked.error });
       }
+      const personalWeb = Boolean(deps.personalChatsEnabled && auth.kind === "session" && auth.session.email?.trim());
+      if (personalWeb && patch.modelSelection && body.updateBotDefault === true && deps.setPersonalBotModel) {
+        deps.setPersonalBotModel(auth, m[1], patch.modelSelection);
+        const cleared = { ...patch, modelSelection: undefined, ...hostedModels?.resetTask(current.modelSelection, patch.modelSelection) };
+        const task = store.patchTask(m[1], m[2], cleared)!;
+        const personalModel = deps.resolvePersonalBotModel ? await deps.resolvePersonalBotModel(auth, m[1]) : patch.modelSelection;
+        return json(res, 200, { task: wireTask(task, personalModel), bot: { ...publicBot(store.bot(m[1])!), modelSelection: personalModel } });
+      }
       const task = patch.modelSelection
-        ? store.switchTaskModel(m[1], m[2], patch.modelSelection, body.updateBotDefault === true, body.resetApprovalToAsk === true,
+        ? store.switchTaskModel(m[1], m[2], patch.modelSelection, !personalWeb && body.updateBotDefault === true, body.resetApprovalToAsk === true,
           { ...patch, ...hostedModels?.resetTask(current.modelSelection, patch.modelSelection) })!
         : store.patchTask(m[1], m[2], patch)!;
-      return json(res, 200, { task: wireTask(task, store.bot(m[1])!.modelSelection), bot: publicBot(store.bot(m[1])!) });
+      const personalModel = personalWeb && deps.resolvePersonalBotModel ? await deps.resolvePersonalBotModel(auth, m[1]) : undefined;
+      const botModel = personalModel ?? store.bot(m[1])!.modelSelection;
+      return json(res, 200, { task: wireTask(task, botModel), bot: { ...publicBot(store.bot(m[1])!), ...(personalModel ? { modelSelection: personalModel } : {}) } });
     }
     if (m && method === "DELETE") {
       const bot = store.bot(m[1]);

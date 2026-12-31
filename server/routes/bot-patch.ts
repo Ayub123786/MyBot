@@ -22,7 +22,7 @@ import { MAX_MCP_SERVERS, mcpServerNameError } from "../mcp-registry.ts";
 import type { MemoryUpkeep } from "../memory-upkeep.ts";
 import { profileSnapshot } from "../profile-revision.ts";
 import { recordProfileChange } from "../profile-versions.ts";
-import { clientBotPatchViolation, requestSource } from "../request-auth.ts";
+import { clientBotPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import { parseConnectorTools } from "../connector-tools.ts";
@@ -48,6 +48,8 @@ export interface BotPatchRouteDeps {
   activeVpsThreads: { has(botId: string): boolean };
   /** Full access comes only from the workspace policy. */
   hostedWorkspace: boolean;
+  personalChatsEnabled?: boolean;
+  setPersonalBotModel?(auth: RequestAuth, botId: string, selection: ModelSelection): void;
   hostedFullAccessRefusal: string;
   desktopManaged: boolean;
   maxWorkspaceBots: number;
@@ -90,9 +92,13 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         return json(res, 400, { error: "body must be a JSON object" });
       }
+      const personalWeb = Boolean(deps.personalChatsEnabled && auth.kind === "session" && auth.session.email?.trim());
       const pairedDevice = req.headers["x-openmausbot-companion"] === "1";
       if ((auth.kind === "session" && !auth.scopes.includes("admin")) || pairedDevice) {
-        const field = clientBotPatchViolation(body);
+        const checkedBody = personalWeb && !pairedDevice && (body as Record<string, unknown>).modelSelection !== undefined
+          ? Object.fromEntries(Object.entries(body).filter(([k]) => k !== "modelSelection" && k !== "threadId"))
+          : body;
+        const field = Object.keys(checkedBody).length > 0 ? clientBotPatchViolation(checkedBody) : null;
         if (field) {
           return json(res, 403, {
             error: pairedDevice
@@ -194,7 +200,10 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           return json(res, 400, { error: "computer must be null (Auto), cloud, vm, local, browser, or off" });
         }
       }
-      if (normalizedSelection) patch.modelSelection = normalizedSelection;
+      if (normalizedSelection) {
+        if (personalWeb && deps.setPersonalBotModel) deps.setPersonalBotModel(auth, m[1], normalizedSelection);
+        else patch.modelSelection = normalizedSelection;
+      }
       // null/"" clears; the id is not checked against the transcript.
       if (body.pinnedMessageId !== undefined) {
         if (body.pinnedMessageId === null || body.pinnedMessageId === "") patch.pinnedMessageId = undefined;
@@ -720,8 +729,12 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         broadcast({ kind: "sections", sections: store.sections });
         audienceChanged();
       }
-      return json(res, 200, { bot: wireBot(store.bot(bot.id)!),
-        ...(vpsLeftOn ? { notice: vpsLeftBehindNotice("Moved", vpsLeftOn, vps.vpsContainerName(bot.id)) } : {}) });
+      return json(res, 200, {
+        bot: personalWeb && normalizedSelection
+          ? { ...wireBot(store.bot(bot.id)!), modelSelection: normalizedSelection }
+          : wireBot(store.bot(bot.id)!),
+        ...(vpsLeftOn ? { notice: vpsLeftBehindNotice("Moved", vpsLeftOn, vps.vpsContainerName(bot.id)) } : {}),
+      });
     }
     return PASS;
   };

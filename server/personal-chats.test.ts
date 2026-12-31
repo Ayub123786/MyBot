@@ -13,8 +13,10 @@ import {
   personalAudiencesFor,
   personalPersonKey,
   personalThreadOwner,
+  personalTurnModel,
   resolvePersonalThreadSend,
 } from "./personal-chats.ts";
+import { UserKeyStore } from "./user-keys.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { ThreadStarters } from "./thread-starters.ts";
 
@@ -299,5 +301,44 @@ describe("personal multi-user chat isolation", () => {
     expect(canAccessDeal({ id: "demo-apexflow-ai" }, "email:bob@gmail.com", false, true)).toBe(true);
     expect(canAccessDeal({ id: "legacy-private" }, "email:bob@gmail.com", false, true)).toBe(false);
     expect(createDealRoutes({ personalDeals: true })).toBeTypeOf("function");
+  });
+
+  it("never leaks Account A's Gemini 3.5 Flash-Lite model selection to Account B with no API keys", () => {
+    const dir = makeTempDir();
+    const starters = new ThreadStarters(join(dir, "thread-starters.json"));
+    const userKeys = new UserKeyStore(dir);
+    userKeys.update("email:alice@gmail.com", { keys: { gemini: "AIza-alice" } });
+    userKeys.setBotModel("email:alice@gmail.com", "fig", { instanceId: "geminiApi", model: "gemini-3.5-flash-lite" });
+    userKeys.update("email:bob@gmail.com", { keys: { openai: "sk-bob" } });
+
+    const carol = sessionAuth("carol@gmail.com", ["client"]);
+    const bob = sessionAuth("bob@gmail.com", ["client"]);
+    const carolKey = personalPersonKey(carol)!;
+    const bobKey = personalPersonKey(bob)!;
+    starters.set("carol-fig-thread", carolKey);
+    starters.set("bob-fig-thread", bobKey);
+
+    const instances = [
+      { instanceId: "geminiApi", driverKind: "openai-compat", models: { default: "gemini-3.5-flash", options: [] }, snapshot: { state: "unavailable" } },
+      { instanceId: "openai", driverKind: "openai-compat", models: { default: "gpt-5", options: [] }, snapshot: { state: "unavailable" } },
+    ];
+    const sharedFallback = { instanceId: "geminiApi", model: "gemini-3.5-flash-lite" };
+    const modelDeps = {
+      enabled: true,
+      ownerForSender: (sender?: { id?: string } | null) => userKeys.ownerForSender(sender),
+      projectInstances: <T extends { instanceId: string; driverKind?: string; snapshot?: unknown; url?: string }>(owner: string | null, list: T[]) =>
+        userKeys.projectInstances(owner, list),
+      resolveBotModel: (owner: string | null, botId: string, list: typeof instances) =>
+        userKeys.resolveBotModel(owner, botId, list),
+      starters,
+      messagesFor: () => [],
+      nobodyKey: "p_nobody0000000000000000",
+      instances: () => instances,
+    };
+
+    // Carol has no keys yet -> empty selection, never Alice's gemini-3.5-flash-lite.
+    expect(personalTurnModel("fig", "carol-fig-thread", undefined, sharedFallback, modelDeps)).toEqual({ instanceId: "", model: "" });
+    // Bob saved an OpenAI key -> defaults to OpenAI gpt-5 instead of Alice's gemini-3.5-flash-lite.
+    expect(personalTurnModel("fig", "bob-fig-thread", undefined, sharedFallback, modelDeps)).toEqual({ instanceId: "openai", model: "gpt-5" });
   });
 });

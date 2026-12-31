@@ -1,4 +1,4 @@
-import type { WireBot, WireGroup } from "../../shared/wire.ts";
+import type { WireBot, WireGroup, WireTask } from "../../shared/wire.ts";
 import {
   ATTACHMENTS_DIR, extensionForMime, FILE_MAX_BYTES, IMAGE_MAX_BYTES, parseAudioRange, readAttachment, saveFile, saveImageUpload,
   validateAttachmentUploadId, type SavedAttachment,
@@ -6,6 +6,7 @@ import {
 import { deliveredCopy } from "../bot-attachment.ts";
 import { memberBot, memberGroup, type Viewer, type VisibleSet } from "../bot-visibility.ts";
 import type { ComputerControl } from "../computer-control.ts";
+import type { ModelSelection } from "../contracts.ts";
 import type { AppConfig } from "../config.ts";
 import type { Coordinator } from "../coordinator.ts";
 import type { WorkspaceAccess } from "../enterprise.ts";
@@ -54,6 +55,7 @@ export interface ThreadRouteDeps {
   visibleTo(viewer: Viewer): VisibleSet;
   personalViewer?(auth: RequestAuth): string | null;
   personalThreadOwner?(threadId: string): string | undefined;
+  personalBotModelResolver?(auth: RequestAuth): Promise<(botId: string) => ModelSelection>;
 }
 
 export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
@@ -62,12 +64,14 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     hostedWorkspace: HOSTED_WORKSPACE, sessionCookie: SESSION_COOKIE, loopback: LOOPBACK, defaultPage: DEFAULT_PAGE,
     pageSize, messagePage, messageWindow, publicBotQueuedMessages, publicGroupState, wireBot,
     botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo, personalViewer, personalThreadOwner,
+    personalBotModelResolver,
   } = deps;
   const jobs = createJobRoutes({ store, coordinator: deps.coordinator, groupThreadIsWorking: deps.groupThreadIsWorking, viewerFor, visibleTo, sessions });
   const handle = async ({ req, res, url, path, method, auth, json, readBody }: RouteContext): Promise<unknown> => {
     let m: RegExpMatchArray | null = null;
     const visible = visibleTo(viewerFor(auth));
     const personalPerson = personalThreadOwner ? personalViewer?.(auth) ?? null : null;
+    const resolveModel = personalPerson && personalBotModelResolver ? await personalBotModelResolver(auth) : undefined;
     const workspaceAccess = deps.workspaceAccess();
     const desktopMutationToken = deps.desktopMutationToken();
     const companionMutationToken = deps.companionMutationToken();
@@ -85,16 +89,21 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
           if (!personalPerson || !personalThreadOwner) {
             return memberBot({ ...wired, tasks: wired.tasks ?? [], ...messagePage(bot.threadId, limit) }, visible);
           }
-          const { tasks, latest } = ownPersonalTask(wired.tasks, personalPerson, personalThreadOwner);
+          const personalModel = resolveModel?.(bot.id);
+          const { tasks: rawTasks, latest } = ownPersonalTask(wired.tasks, personalPerson, personalThreadOwner);
+          const tasks: WireTask[] = personalModel
+            ? rawTasks.map((task) => task.followsBotModel !== false ? { ...task, modelSelection: personalModel, followsBotModel: true } : task)
+            : rawTasks;
+          const modelPatch = personalModel ? { modelSelection: personalModel } : {};
           if (latest) {
-            return memberBot({ ...wired, threadId: latest.threadId, tasks, ...messagePage(latest.threadId, limit) }, visible);
+            return memberBot({ ...wired, ...modelPatch, threadId: latest.threadId, tasks, ...messagePage(latest.threadId, limit) }, visible);
           }
           const mainOwner = personalThreadOwner(bot.threadId);
           const foreignMain = Boolean(mainOwner && mainOwner !== personalPerson);
           const page = foreignMain
             ? { messages: [], activeLeafId: null, hasMore: false, busy: false, runningTurnId: undefined, lastError: undefined }
             : messagePage(bot.threadId, limit);
-          return memberBot({ ...wired, tasks, ...page }, visible);
+          return memberBot({ ...wired, ...modelPatch, tasks, ...page }, visible);
         }),
         botQueuedMessages: visible.everything ? queued : Object.fromEntries(Object.entries(queued).filter(([threadId]) => visible.thread(threadId))),
         sections: visible.sections(store.sections),
