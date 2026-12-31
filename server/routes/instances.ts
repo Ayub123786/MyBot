@@ -10,7 +10,7 @@ import {
 import { updateClaudeCli } from "../claude-update.ts";
 import { persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
 import { addEndpoint, addEndpointSchema, isAddedEndpoint, withEndpointUrls } from "../openai-compat-endpoints.ts";
-import type { InstanceConfigMap, ModelSelection } from "../contracts.ts";
+import type { InstanceConfigMap, ModelCatalog, ModelSelection } from "../contracts.ts";
 import { removeAntigravityProfile } from "../drivers/antigravity-acp.ts";
 import { BUILT_IN_DRIVERS } from "../drivers/builtIn.ts";
 import { findCliCandidates, resetPathCache } from "../env-path.ts";
@@ -22,7 +22,7 @@ import { providerIconPatchSchema, withInstanceIcon } from "../provider-icon.ts";
 import { isLoopbackHost, isProxied } from "../request-auth.ts";
 import type { SessionRegistry } from "../sessions.ts";
 import type { Store } from "../store.ts";
-import { userKeyOwner, type UserKeyStore } from "../user-keys.ts";
+import { userKeyOwner, type PersonalKeyProvider, type UserKeyStore } from "../user-keys.ts";
 import type { BusyFlag, ConfigStatus } from "./config.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -30,6 +30,7 @@ export interface InstanceRouteDeps {
   store: Pick<Store, "bots" | "tasks">;
   cfg: AppConfig;
   userKeys?: UserKeyStore;
+  fetchPersonalCatalog?: (input: { provider: PersonalKeyProvider; key: string; url: string }) => Promise<ModelCatalog | null>;
   registry: Pick<ProviderRegistry, "get" | "refreshModels" | "installRuntime" | "cliTarget" | "forgetSnapshots">;
   sessions: Pick<SessionRegistry, "isLive">;
   providerAuthSessions: Pick<ProviderAuthSessions, "status" | "start" | "revokeOwner" | "signOut" | "complete" | "cancel">;
@@ -49,7 +50,7 @@ export interface InstanceRouteDeps {
 
 export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
   const {
-    store, cfg, userKeys, registry, sessions, providerAuthSessions, hostedModels, providerConfigBusy, providerInstancesChanging,
+    store, cfg, userKeys, fetchPersonalCatalog, registry, sessions, providerAuthSessions, hostedModels, providerConfigBusy, providerInstancesChanging,
     persistProviderInstance, configStatus, broadcast, testCliBinary, cliProbeEnvironment, threadBusy,
     botForThread, activeGroupTurnForBot,
   } = deps;
@@ -60,9 +61,13 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     if (method === "GET" && path === "/api/instances") {
       // Rescan PATH: Windows never pushes PATH changes into a live process, so a CLI installed since launch stays invisible.
       resetPathCache();
+      const keyOwner = userKeyOwner(auth);
+      if (userKeys && keyOwner && fetchPersonalCatalog) {
+        await userKeys.refreshCatalogs(keyOwner, fetchPersonalCatalog, { readCompatBaseUrl: () => cfg.openaiCompat?.url ?? "" });
+      }
       const rawInstances = await describeInstances();
       const instances = userKeys && Array.isArray(rawInstances)
-        ? userKeys.projectInstances(userKeyOwner(auth), rawInstances)
+        ? userKeys.projectInstances(keyOwner, rawInstances)
         : rawInstances;
       return json(res, 200, { instances });
     }
@@ -171,7 +176,13 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         }
         if (action === "refresh-models") {
           if (!(await registry.refreshModels(instanceId))) return json(res, 404, { error: "unknown instance" });
-          return json(res, 200, { instances: await describeInstances() });
+          const keyOwner = userKeyOwner(auth);
+          if (userKeys && keyOwner && fetchPersonalCatalog) {
+            await userKeys.refreshCatalogs(keyOwner, fetchPersonalCatalog, { readCompatBaseUrl: () => cfg.openaiCompat?.url ?? "", force: true });
+          }
+          const rawInstances = await describeInstances();
+          const instances = userKeys && Array.isArray(rawInstances) ? userKeys.projectInstances(keyOwner, rawInstances) : rawInstances;
+          return json(res, 200, { instances });
         }
         if (action === "install") {
           if (!(await registry.installRuntime(instanceId))) return json(res, 404, { error: "Installing this engine from Settings is not available on this server. Use the install command on the machine running MyBot." });

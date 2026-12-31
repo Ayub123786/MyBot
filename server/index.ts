@@ -478,7 +478,7 @@ import type { WebhookTrigger } from "../shared/webhooks.ts";
 import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { AGENTS_PROXY_ENV, agentsProxyLaunch, agentsToolBridgeEnv, applyAgentsBridge, bridgedToolTitle, turnEngine } from "./agents-bridge-switch.ts";
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
-import { createDatabaseRoutes, flushSupabaseSync, initSupabasePersistence, queueSupabaseConfigSync, queueSupabaseEnvironmentIdSync, queueSupabaseUserKeysSync } from "./supabase.ts"; import { UserKeyStore } from "./user-keys.ts"; import { createUserKeyRoutes } from "./routes/user-keys.ts";
+import { createDatabaseRoutes, flushSupabaseSync, initSupabasePersistence, queueSupabaseConfigSync, queueSupabaseEnvironmentIdSync, queueSupabaseUserKeysSync } from "./supabase.ts"; import { UserKeyStore } from "./user-keys.ts"; import { createUserKeyRoutes } from "./routes/user-keys.ts"; import { fetchPersonalCatalog } from "./drivers/openai-compat.ts";
 import { loadBundledSkills, loadUserSkills, mergeSkills, renderSkillInstructions, selectBundledSkills, skillsLibraryEnabled, readSkillLibraryIndex } from "./skill-library.ts";
 import { runSkillsLibraryBootSweep } from "./skills-library-migration.ts";
 import { installedPlaybookInstructions } from "./installed-playbooks.ts";
@@ -13451,11 +13451,11 @@ ROUTES.push(createConfigRoutes({
   resyncOpenCodeProviderKeys, revokeEngineCapabilities, reloadProviders, broadcast, drainQueuedSends,
 }));
 ROUTES.push(createInstanceRoutes({
-  store, cfg, userKeys, registry, sessions, providerAuthSessions, hostedModels: Boolean(hostedModels),
+  store, cfg, userKeys, fetchPersonalCatalog, registry, sessions, providerAuthSessions, hostedModels: Boolean(hostedModels),
   providerConfigBusy: { get: () => providerConfigBusy, set: (busy) => { providerConfigBusy = busy; } },
   providerInstancesChanging, describeInstances, persistProviderInstance, configStatus, broadcast, testCliBinary,
   cliProbeEnvironment, threadBusy, botForThread, activeGroupTurnForBot,
-}), createUserKeyRoutes({ userKeys, readCompatBaseUrl: () => cfg.openaiCompat?.url ?? "", hostedModels: Boolean(hostedModels), describePersonalInstances: describeInstances }));
+}), createUserKeyRoutes({ userKeys, readCompatBaseUrl: () => cfg.openaiCompat?.url ?? "", hostedModels: Boolean(hostedModels), describePersonalInstances: describeInstances, fetchCatalog: fetchPersonalCatalog }));
 ROUTES.push(createMcpServerRoutes({
   cfg, sessions, mcpOAuth,
   cloudHome: CLOUD_HOME,

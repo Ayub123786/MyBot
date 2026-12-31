@@ -37,12 +37,12 @@ const OPENAI_MODELS: ModelCatalog = {
 };
 
 const GEMINI_MODELS: ModelCatalog = {
-  default: "gemini-2.5-flash",
+  default: "gemini-3.5-flash",
   options: [
+    { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash" },
+    { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite" },
     { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
     { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
-    { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite" },
-    { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash" },
   ],
 };
 
@@ -56,7 +56,96 @@ export function isOpenAIChatModel(id: string): boolean {
 export function isGeminiChatModel(id: string): boolean {
   const clean = id.replace(/^models\//, "");
   if (!/^gemini-/i.test(clean)) return false;
-  return !/(embedding|imagen|veo|aqa|tts|native-audio|robotics|computer-use)/i.test(clean);
+  return !/(embedding|imagen|veo|aqa|tts|native-audio|robotics|computer-use|image-preview|-image\b|deep-research)/i.test(clean);
+}
+
+function geminiRank(id: string): number {
+  const match = id.match(/^gemini-(\d+)(?:\.(\d+))?/i);
+  const version = match ? Number(match[1]) * 100 + Number(match[2] ?? 0) : (/-latest$/i.test(id) ? 299 : 0);
+  const previewPenalty = /-preview\b|-exp\b/i.test(id) ? -2 : 0;
+  const variantBonus = /\bflash\b/i.test(id) && !/\blite\b/i.test(id) ? 1 : /\blite\b/i.test(id) ? 0.5 : 0;
+  return version * 10 + previewPenalty + variantBonus;
+}
+
+function formatGeminiLabel(id: string): string {
+  return id
+    .split("-")
+    .map((part) => (/^\d+(?:\.\d+)?$/.test(part) ? part : part.charAt(0).toUpperCase() + part.slice(1)))
+    .join(" ")
+    .replace(/\bFlash Lite\b/, "Flash-Lite");
+}
+
+export async function fetchOpenAICompatCatalog(input: {
+  url: string;
+  apiKey: string;
+  catalog?: "openai" | "gemini";
+  model?: string;
+  openRouterFreeTier?: boolean;
+  timeoutMs?: number;
+}): Promise<ModelCatalog | null> {
+  if (!input.apiKey) return null;
+  try {
+    const response = await fetch(`${input.url.replace(/\/+$/, "")}/models`, {
+      headers: { authorization: `Bearer ${input.apiKey}` },
+      signal: AbortSignal.timeout(input.timeoutMs ?? 8_000),
+    });
+    if (!response.ok) return null;
+    type Row = OpenRouterModelRow & { name?: unknown; display_name?: unknown; created?: unknown };
+    const json = await response.json() as { data?: Row[] } | Row[];
+    let rows = Array.isArray(json) ? json : Array.isArray(json.data) ? json.data : [];
+    // OpenAI lists its catalog unordered and mixed with non-chat models.
+    if (input.catalog === "openai") {
+      rows = rows
+        .filter((row) => typeof row.id === "string" && isOpenAIChatModel(row.id))
+        .sort((a, b) => (typeof b.created === "number" ? b.created : 0) - (typeof a.created === "number" ? a.created : 0));
+    } else if (input.catalog === "gemini") {
+      rows = rows
+        .flatMap((row) =>
+          typeof row.id === "string" && isGeminiChatModel(row.id)
+            ? [{ ...row, id: row.id.replace(/^models\//, "") }]
+            : [],
+        )
+        .sort((a, b) => geminiRank(String(b.id)) - geminiRank(String(a.id)));
+    }
+    const openRouter = isOpenRouterOrigin(input.url);
+    const seen = new Set<string>();
+    const options: ModelCatalog["options"] = [];
+    for (const row of rows) {
+      const id = typeof row.id === "string" ? row.id : "";
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const rawLabel = typeof row.display_name === "string" && row.display_name.trim() ? row.display_name : row.name;
+      const defaultLabel = input.catalog === "gemini" ? formatGeminiLabel(id) : id;
+      const label = typeof rawLabel === "string" && rawLabel.trim() ? rawLabel : defaultLabel;
+      options.push({
+        id,
+        label: openRouter ? freeLabel(label, row) : label,
+        ...(input.catalog ? {} : { custom: true }),
+      });
+    }
+    if (!options.length) return null;
+    const freeTools = input.openRouterFreeTier ? freeToolModels(rows) : [];
+    const ordered = freeToolsFirst(options, freeTools);
+    if (input.model && !ordered.some((model) => model.id === input.model)) {
+      ordered.unshift({ id: input.model, label: input.model, custom: true });
+    }
+    return { default: input.model ?? freeDefault(freeTools) ?? ordered[0].id, options: ordered };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchPersonalCatalog(input: {
+  provider: string;
+  key: string;
+  url: string;
+}): Promise<ModelCatalog | null> {
+  if (input.provider === "gemini") return fetchOpenAICompatCatalog({ url: input.url, apiKey: input.key, catalog: "gemini" });
+  if (input.provider === "openai") return fetchOpenAICompatCatalog({ url: input.url, apiKey: input.key, catalog: "openai" });
+  if (input.provider === "openrouter" || input.provider === "openaiCompat") {
+    return fetchOpenAICompatCatalog({ url: input.url, apiKey: input.key });
+  }
+  return null;
 }
 
 export interface OpenAICompatConfig {
@@ -152,50 +241,14 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
 
     const fetchModels = async () => {
       if (config.managedModels) return;
-      if (!apiKey) return;
-      try {
-        const response = await fetch(`${config.url}/models`, {
-          headers: { authorization: `Bearer ${apiKey}` },
-          signal: AbortSignal.timeout(8_000),
-        });
-        if (!response.ok) return;
-        type Row = OpenRouterModelRow & { name?: unknown; display_name?: unknown; created?: unknown };
-        const json = await response.json() as { data?: Row[] } | Row[];
-        let rows = Array.isArray(json) ? json : Array.isArray(json.data) ? json.data : [];
-        // OpenAI lists its catalog unordered and mixed with non-chat models.
-        if (config.catalog === "openai") {
-          rows = rows
-            .filter((row) => typeof row.id === "string" && isOpenAIChatModel(row.id))
-            .sort((a, b) => (typeof b.created === "number" ? b.created : 0) - (typeof a.created === "number" ? a.created : 0));
-        } else if (config.catalog === "gemini") {
-          rows = rows.flatMap((row) =>
-            typeof row.id === "string" && isGeminiChatModel(row.id)
-              ? [{ ...row, id: row.id.replace(/^models\//, "") }]
-              : [],
-          );
-        }
-        const seen = new Set<string>();
-        const options: ModelCatalog["options"] = [];
-        for (const row of rows) {
-          const id = typeof row.id === "string" ? row.id : "";
-          if (!id || seen.has(id)) continue;
-          seen.add(id);
-          const rawLabel = typeof row.display_name === "string" && row.display_name.trim() ? row.display_name : row.name;
-          const label = typeof rawLabel === "string" && rawLabel.trim() ? rawLabel : id;
-          options.push({
-            id,
-            label: openRouter ? freeLabel(label, row) : label,
-            ...(config.catalog ? {} : { custom: true }),
-          });
-        }
-        if (!options.length) return;
-        const freeTools = await freeTier() ? freeToolModels(rows) : [];
-        const ordered = freeToolsFirst(options, freeTools);
-        if (config.model && !ordered.some((model) => model.id === config.model)) {
-          ordered.unshift({ id: config.model, label: config.model, custom: true });
-        }
-        catalog = { default: config.model ?? freeDefault(freeTools) ?? ordered[0].id, options: ordered };
-      } catch {}
+      const next = await fetchOpenAICompatCatalog({
+        url: config.url,
+        apiKey,
+        catalog: config.catalog,
+        model: config.model,
+        openRouterFreeTier: Boolean(await freeTier()),
+      });
+      if (next) catalog = next;
     };
     const loading = apiKey ? Promise.all([
       config.model ? null : freeTier().then((free) => {

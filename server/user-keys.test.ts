@@ -72,7 +72,7 @@ describe("UserKeyStore & owner isolation", () => {
     expect(store.ownerForSender({ id: "email:alice@example.com" })).toBe("email:alice@example.com");
   });
 
-  it("isolates personal keys, redacts secrets in statusFor, persists across reloads, and clears per user", () => {
+  it("isolates personal keys, redacts secrets in statusFor, persists across reloads, and clears per user", async () => {
     const dir = makeTempDir();
     let persists = 0;
     const store = new UserKeyStore(dir, { onPersist: () => { persists += 1; } });
@@ -126,6 +126,18 @@ describe("UserKeyStore & owner isolation", () => {
     expect(aliceProjected[1].snapshot).toEqual({ state: "unavailable", reason: "missing key" });
     expect(bobProjected[0].snapshot).toEqual({ state: "available", authenticated: true, version: null });
     expect(carolProjected[0].snapshot).toEqual({ state: "unavailable", reason: "missing key" });
+
+    // Cached live model catalogs remain isolated per owner and invalidate when the key changes.
+    await store.refreshCatalogs(aliceOwner, async ({ provider, key }) => (
+      provider === "gemini" && key === "AIza-alice-secret-1"
+        ? { default: "gemini-3.5-flash", options: [{ id: "gemini-3.5-flash", label: "Gemini 3.5 Flash" }] }
+        : null
+    ));
+    expect((store.projectInstances(aliceOwner, instances)[0] as { models?: unknown }).models).toEqual({
+      default: "gemini-3.5-flash",
+      options: [{ id: "gemini-3.5-flash", label: "Gemini 3.5 Flash" }],
+    });
+    expect((store.projectInstances(bobOwner, instances)[0] as { models?: unknown }).models).toBeUndefined();
 
     // Reload from disk verifies durability.
     const reloaded = new UserKeyStore(dir);

@@ -1,3 +1,4 @@
+import type { ModelCatalog } from "../contracts.ts";
 import { checkProviderKey, providerBaseUrl } from "../provider-key-check.ts";
 import { noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
 import {
@@ -27,14 +28,16 @@ export interface UserKeyRouteDeps {
   readCompatBaseUrl?: () => string;
   hostedModels?: boolean;
   describePersonalInstances?: () => Promise<PersonalInstanceShape[]>;
+  fetchCatalog?: (input: { provider: PersonalKeyProvider; key: string; url: string }) => Promise<ModelCatalog | null>;
 }
 
 export function createUserKeyRoutes(deps: UserKeyRouteDeps): RouteHandler {
-  const { userKeys, readCompatBaseUrl, hostedModels, describePersonalInstances } = deps;
+  const { userKeys, readCompatBaseUrl, hostedModels, describePersonalInstances, fetchCatalog } = deps;
 
   const projectPersonalInstances = async (owner: string | null) => {
     if (!owner || !describePersonalInstances) return undefined;
     try {
+      if (fetchCatalog) await userKeys.refreshCatalogs(owner, fetchCatalog, { readCompatBaseUrl });
       const raw = await describePersonalInstances();
       const filtered = raw
         .filter((row) => PERSONAL_API_INSTANCE_IDS.has(row.instanceId))
@@ -137,8 +140,12 @@ export function createUserKeyRoutes(deps: UserKeyRouteDeps): RouteHandler {
       const verdict = await checkProviderKey({ provider, key, url });
       if (provider !== "anthropic") {
         const checkedUrl = providerBaseUrl(provider, url);
-        if (verdict.ok) noteKeyAccepted(checkedUrl, key);
-        else if (verdict.reason === "rejected") noteKeyRejected(checkedUrl, key);
+        if (verdict.ok) {
+          noteKeyAccepted(checkedUrl, key);
+          if (fetchCatalog) await userKeys.refreshCatalogs(owner, fetchCatalog, { readCompatBaseUrl, provider, force: true });
+        } else if (verdict.reason === "rejected") {
+          noteKeyRejected(checkedUrl, key);
+        }
       }
       return json(res, 200, verdict);
     }

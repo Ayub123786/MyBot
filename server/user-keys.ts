@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { ModelCatalog } from "./contracts.ts";
 import { PROVIDER_KEY_KINDS, providerBaseUrl, type ProviderKeyKind } from "./provider-key-check.ts";
 import { KEY_REJECTED_REASON, keyRejected } from "./key-rejections.ts";
 import { personKey } from "./person-key.ts";
@@ -154,6 +155,7 @@ export class UserKeyStore {
   readonly filePath: string;
   private data: UserKeysFile;
   private readonly onPersist?: () => void;
+  private readonly catalogs = new Map<string, { fingerprint: string; catalog: ModelCatalog | null }>();
 
   constructor(dataDir: string, opts?: { onPersist?: () => void }) {
     this.filePath = join(dataDir, "user-keys.json");
@@ -240,8 +242,44 @@ export class UserKeyStore {
         updatedAt: new Date().toISOString(),
       };
     }
+    this.invalidateCatalogs(owner, patch);
     this.persist();
     return this.statusFor(owner) as Extract<UserKeysStatus, { personal: true }>;
+  }
+
+  private invalidateCatalogs(owner: string, patch: UserKeysPatch): void {
+    for (const provider of Object.keys(patch.keys ?? {}) as PersonalKeyProvider[]) {
+      this.catalogs.delete(`${owner}\0${provider}`);
+    }
+    if (patch.openaiCompatUrl !== undefined) this.catalogs.delete(`${owner}\0openaiCompat`);
+  }
+
+  async refreshCatalogs(
+    owner: string,
+    fetchCatalog: (input: { provider: PersonalKeyProvider; key: string; url: string }) => Promise<ModelCatalog | null>,
+    options: { readCompatBaseUrl?: () => string; provider?: PersonalKeyProvider; force?: boolean } = {},
+  ): Promise<void> {
+    const targets: PersonalKeyProvider[] = options.provider ? [options.provider] : ["gemini", "openai", "openrouter", "openaiCompat"];
+    await Promise.all(targets.map(async (provider) => {
+      const key = this.keyFor(owner, provider);
+      if (!key) return;
+      const base = provider === "openaiCompat" ? (this.compatUrlFor(owner) ?? options.readCompatBaseUrl?.() ?? "") : undefined;
+      const url = providerBaseUrl(provider, base);
+      const fingerprint = `${key}\0${url}`;
+      const cacheKey = `${owner}\0${provider}`;
+      const existing = this.catalogs.get(cacheKey);
+      if (!options.force && existing?.fingerprint === fingerprint) return;
+      const catalog = await fetchCatalog({ provider, key, url }).catch(() => null);
+      this.catalogs.set(cacheKey, { fingerprint, catalog });
+    }));
+  }
+
+  cachedCatalog(owner: string, provider: PersonalKeyProvider, compatUrl?: string): ModelCatalog | null {
+    const key = this.keyFor(owner, provider);
+    if (!key) return null;
+    const url = providerBaseUrl(provider, provider === "openaiCompat" ? (this.compatUrlFor(owner) ?? compatUrl) : undefined);
+    const entry = this.catalogs.get(`${owner}\0${provider}`);
+    return entry && entry.fingerprint === `${key}\0${url}` ? entry.catalog : null;
   }
 
   turnOverrides(owner: string | null, instanceId: string, driverKind?: string): {
@@ -291,9 +329,11 @@ export class UserKeyStore {
         ? (this.compatUrlFor(owner) ?? instance.url ?? providerBaseUrl("openaiCompat"))
         : providerBaseUrl(provider);
       const rejected = keyRejected(personalUrl, personalKey);
+      const cachedModels = !rejected ? this.cachedCatalog(owner, provider, instance.url) : null;
       return {
         ...instance,
         ...(provider === "openaiCompat" && this.compatUrlFor(owner) ? { url: this.compatUrlFor(owner) } : {}),
+        ...(cachedModels ? { models: cachedModels } : {}),
         snapshot: rejected
           ? { state: "available", authenticated: false, reason: KEY_REJECTED_REASON, version: null }
           : { state: "available", authenticated: true, version: null },

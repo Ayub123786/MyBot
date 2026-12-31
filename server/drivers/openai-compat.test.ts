@@ -135,6 +135,43 @@ describe("OpenAICompatDriver", () => {
     await inst.dispose();
   });
 
+  it("lists only Gemini chat models newest-first and uses active 3.5 defaults without a key", async () => {
+    const empty = await OpenAICompatDriver.create({
+      instanceId: "geminiApi", displayName: "Google Gemini", enabled: true,
+      config: OpenAICompatDriver.decodeConfig({ url: "https://generativelanguage.googleapis.com/v1beta/openai", apiKeyEnv: "OMB_GEMINI_API_KEY", catalog: "gemini" }),
+      environment: {},
+    });
+    expect(empty.models.default).toBe("gemini-3.5-flash");
+    expect(empty.models.options.map((o) => o.id)).not.toContain("gemini-2.5-flash-lite");
+    await empty.dispose();
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ data: [
+      { id: "models/gemini-2.5-flash" },
+      { id: "models/gemini-2.5-flash-preview-tts" },
+      { id: "models/gemini-3.5-flash-lite" },
+      { id: "models/gemini-3.5-flash" },
+      { id: "models/text-embedding-004" },
+      { id: "models/gemma-4-26b-a4b-it" },
+    ] }), { status: 200 })));
+    const inst = await OpenAICompatDriver.create({
+      instanceId: "geminiApi", displayName: "Google Gemini", enabled: true,
+      config: OpenAICompatDriver.decodeConfig({ url: "https://generativelanguage.googleapis.com/v1beta/openai", apiKeyEnv: "OMB_GEMINI_API_KEY", catalog: "gemini" }),
+      environment: { OMB_GEMINI_API_KEY: "AIza-fixture" },
+    });
+    await vi.waitFor(() => expect(inst.models.options.map((o) => o.id)).toEqual([
+      "gemini-3.5-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-2.5-flash",
+    ]));
+    expect(inst.models.default).toBe("gemini-3.5-flash");
+    expect(inst.models.options.map((o) => o.label)).toEqual([
+      "Gemini 3.5 Flash",
+      "Gemini 3.5 Flash-Lite",
+      "Gemini 2.5 Flash",
+    ]);
+    await inst.dispose();
+  });
+
   it("reports unavailable without an API key", async () => {
     const inst = await OpenAICompatDriver.create({
       instanceId: "test-1",
