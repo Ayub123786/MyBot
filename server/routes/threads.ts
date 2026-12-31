@@ -56,6 +56,7 @@ export interface ThreadRouteDeps {
   personalViewer?(auth: RequestAuth): string | null;
   personalThreadOwner?(threadId: string): string | undefined;
   personalBotModelResolver?(auth: RequestAuth): Promise<(botId: string) => ModelSelection>;
+  readBackupAttachment?(name: string): { bytes: Buffer; mime: string } | null;
 }
 
 export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
@@ -64,7 +65,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     hostedWorkspace: HOSTED_WORKSPACE, sessionCookie: SESSION_COOKIE, loopback: LOOPBACK, defaultPage: DEFAULT_PAGE,
     pageSize, messagePage, messageWindow, publicBotQueuedMessages, publicGroupState, wireBot,
     botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo, personalViewer, personalThreadOwner,
-    personalBotModelResolver,
+    personalBotModelResolver, readBackupAttachment,
   } = deps;
   const jobs = createJobRoutes({ store, coordinator: deps.coordinator, groupThreadIsWorking: deps.groupThreadIsWorking, viewerFor, visibleTo, sessions });
   const handle = async ({ req, res, url, path, method, auth, json, readBody }: RouteContext): Promise<unknown> => {
@@ -383,7 +384,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     // Name-locked to the attachments dir: readAttachment refuses anything but a bare generated filename.
     m = path.match(/^\/api\/attachments\/([\w.-]+)$/);
     if (m && method === "GET") {
-      const attachment = readAttachment(m[1]!);
+      const attachment = readAttachment(m[1]!) ?? readBackupAttachment?.(m[1]!);
       if (!attachment) return json(res, 404, { error: "no such attachment" });
       const size = attachment.bytes.byteLength;
       // Visibility is decided per request, so the browser must never reuse one member's copy for another identity.

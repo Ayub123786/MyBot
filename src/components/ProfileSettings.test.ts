@@ -56,25 +56,22 @@ describe("the profile photo", () => {
     expect(host.querySelector(`img[src="${photo}"]`)).not.toBeNull();
     const remove = [...host.querySelectorAll("button")].find((button) => button.textContent === "Remove photo")!;
     await act(async () => remove.click());
-    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ profile: { avatarUrl: "" } }) });
+    expect(fixture.api).toHaveBeenCalledWith("/api/profile", { method: "PUT", body: JSON.stringify({ profile: { avatarUrl: "" } }) });
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "profileSaved", profile: { avatarUrl: undefined } });
   });
 
   it("never sends the photo with a name or email save, so a stale copy cannot overwrite a newer one", async () => {
     fixture.config = { profile: { name: "Ada", email: "", avatarUrl: photo } };
-    const sent: unknown[] = [];
-    vi.stubGlobal("fetch", (_path: string, init: RequestInit) => {
-      sent.push(JSON.parse(String(init.body)));
-      return Promise.resolve(new Response(JSON.stringify({ profile: { name: "Ada", email: "" } })));
+    fixture.api.mockResolvedValue({ profile: { name: "Ada", email: "" } });
+    await act(async () => root.render(createElement(ProfileFields)));
+    const name = host.querySelector<HTMLInputElement>('input[aria-label="Your name"]')!;
+    await act(async () => name.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+    expect(fixture.api).toHaveBeenCalledWith("/api/profile", {
+      method: "PUT",
+      body: JSON.stringify({ profile: { name: "Ada", email: "" } }),
+      timeoutMs: 10_000,
     });
-    try {
-      await act(async () => root.render(createElement(ProfileFields)));
-      const name = host.querySelector<HTMLInputElement>('input[aria-label="Your name"]')!;
-      await act(async () => name.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
-      expect(sent).toEqual([{ profile: { name: "Ada", email: "" } }]);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    expect(host.textContent).toContain("Saved");
   });
 
   it("falls back to the initials in the sidebar when the stored picture is gone", async () => {

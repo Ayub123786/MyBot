@@ -38,6 +38,8 @@ import type { SharedComputers } from "../shared-computers.ts";
 import { parseSkillMd } from "../skills.ts";
 import type { Store } from "../store.ts";
 import * as tts from "../tts/index.ts";
+import { userKeyOwner, type UserKeyStore } from "../user-keys.ts";
+import { readAttachment } from "../attachments.ts";
 import * as vps from "../vps-computer.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -69,6 +71,8 @@ export interface ConfigRouteDeps {
   sharedComputerControl: Pick<SharedComputerControl, "close">;
   hostedModels: boolean;
   cloudHome: boolean;
+  personalChatsEnabled?: boolean;
+  userKeys?: UserKeyStore;
   lendingEnabled(): boolean;
   providerConfigs(): InstanceConfigMap;
   localVmIdleMs(): number;
@@ -86,7 +90,7 @@ export interface ConfigRouteDeps {
   policyModelRefusal(instance: { instanceId: string; driverKind: string }): string | undefined;
   browserSessionSpec(binaryPath: string, session: string, profile: string | undefined): { command: string; env: Record<string, string> };
   configStatus(): ConfigStatus;
-  configForAccess(status: ConfigStatus, admin: boolean): unknown;
+  configForAccess(status: ConfigStatus, admin: boolean): ConfigStatus;
   resyncOpenCodeProviderKeys(): void;
   revokeEngineCapabilities(engines: ReadonlySet<string>): void;
   reloadProviders(before: Record<string, unknown>): Promise<void>;
@@ -97,7 +101,8 @@ export interface ConfigRouteDeps {
 export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
   const {
     store, cfg, registry, sessions, browserCleanup, browserLive, browserRuntime, usedBrowserSessions, decider,
-    closeBrowser, browserEngineSwitched, sharedComputers, sharedComputerControl, hostedModels, cloudHome: CLOUD_HOME, lendingEnabled, providerConfigs,
+    closeBrowser, browserEngineSwitched, sharedComputers, sharedComputerControl, hostedModels, cloudHome: CLOUD_HOME,
+    personalChatsEnabled, userKeys, lendingEnabled, providerConfigs,
     localVmIdleMs, localVmIdles, localVmActiveThreads, localVmLifecycleBusy, localVmImageBusy, localVmModeChangeBusy,
     providerConfigBusy, computerProviderConfigTransitions, managedBoatOwners, providerOperationConflict,
     perBotLocalVmCountForModeChange, checkedModelSelection, policyModelRefusal, browserSessionSpec, configStatus,
@@ -106,12 +111,22 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     // API keys are never echoed back: booleans only.
     if (method === "GET" && path === "/api/config") {
-      return json(res, 200, configForAccess(configStatus(), auth.scopes.includes("admin")));
+      const base = configForAccess(configStatus(), auth.scopes.includes("admin"));
+      const owner = personalChatsEnabled && userKeys ? userKeyOwner(auth) : null;
+      return json(res, 200, owner && userKeys ? { ...base, profile: userKeys.profileFor(auth) } : base);
     }
     if ((method === "PUT" || method === "PATCH") && path === "/api/config") {
       const body = await readBody(req);
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "gemini", "xai", "mistral", "cerebras", "groq", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatch(body);
+      const personalOwner = personalChatsEnabled && userKeys ? userKeyOwner(auth) : null;
+      if (personalOwner && userKeys && patch.profile) {
+        const profile = userKeys.updateProfile(personalOwner, patch.profile, readAttachment);
+        delete patch.profile;
+        if (Object.keys(patch).length === 0) {
+          return json(res, 200, { ...configForAccess(configStatus(), auth.scopes.includes("admin")), profile });
+        }
+      }
       if (CLOUD_HOME && (patch.signIn?.admins?.length || patch.signIn?.members?.length)) {
         return json(res, 403, { error: CLOUD_PERSONAL_REFUSAL, code: "cloud_personal" });
       }

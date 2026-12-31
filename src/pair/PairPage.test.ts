@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { createElement, type EffectCallback } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -62,5 +63,41 @@ it("My Cloud says where its connection starts, never 'the code shown on the serv
   expect(pairIntro({ mode: "email", sent: true, email: "a@b.test", cloudHome: false })).toContain("sign-in link");
   expect(pairIntro({ mode: "email", sent: false, email: "", cloudHome: false, googleSignIn: true })).toContain("Continue with Google");
   expect(pairIntro({ mode: "code", sent: false, email: "", cloudHome: false, googleSignIn: true })).toContain("Continue with Google");
+  expect(pairIntro({ mode: "code", sent: false, email: "", cloudHome: false, googleSignIn: true, googleOnly: true })).toContain("Google account");
   expect(pairIntro({ mode: "password", sent: false, email: "", cloudHome: false })).toContain("password");
+});
+
+it("shows only Continue with Google when Google-only login is advertised", async () => {
+  vi.stubGlobal("window", {});
+  const { act, createElement: h } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      environmentId: "env-1",
+      label: "MyBot",
+      platform: "linux",
+      version: "0.1.0",
+      capabilities: { remoteSessions: true, selfUpdate: "operator", emailSignIn: false, googleSignIn: true, googleOnly: true, jobs: true },
+    }),
+  }));
+  const host = document.createElement("div");
+  document.body?.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(h(PairPage, { initialCode: null })));
+    await act(async () => {
+      for (const effect of f.effects) effect();
+      await flush();
+    });
+    expect(host.textContent).toContain("Continue with Google");
+    expect(host.textContent).not.toContain("Pairing code");
+    expect(host.textContent).not.toContain("Password");
+    expect(host.textContent).not.toContain("Sign in with password");
+    expect(host.querySelector("form")).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
 });

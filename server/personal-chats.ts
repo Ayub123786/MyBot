@@ -2,7 +2,7 @@ import { memberAudience, roomAudience, type Audience } from "./audience.ts";
 import type { ThreadAudiences, Viewer } from "./bot-visibility.ts";
 import type { ModelCatalog, ModelSelection } from "./contracts.ts";
 import { personKey } from "./person-key.ts";
-import { userKeyOwner, type PersonalKeyProvider, type UserKeyStore } from "./user-keys.ts";
+import { userKeyOwner, type PersonalKeyProvider, type UserKeyStore, type UserProfileView } from "./user-keys.ts";
 import type { RequestAuth } from "./request-auth.ts";
 
 const KEY = /^p_[\w-]{22}$/;
@@ -130,6 +130,7 @@ export interface PersonalModelLookup {
   ownerForSender(sender?: { id?: string } | null): string | null;
   projectInstances<T extends { instanceId: string; driverKind?: string; snapshot?: unknown; url?: string }>(owner: string | null, instances: T[]): T[];
   resolveBotModel(owner: string | null, botId: string, instances: ReadonlyArray<{ instanceId: string; driverKind?: string; models?: ModelCatalog; snapshot?: unknown; url?: string }>): ModelSelection;
+  profileForOwner?(owner: string | null): UserProfileView | undefined;
   starters: { get(threadId: string): string | undefined };
   messagesFor: (threadId: string) => ReadonlyArray<{ role?: string; kind?: string; text?: string; sender?: { id?: string } }>;
   activeLeaf?: (threadId: string) => string | null;
@@ -185,7 +186,13 @@ export function personalSseFrame(
   owner: string | null | undefined,
   deps: PersonalModelLookup,
 ): string | null {
-  if (!deps.enabled || !owner || payload.kind !== "bot") return null;
+  if (!deps.enabled || !owner) return null;
+  if (payload.kind === "config") {
+    const profile = deps.profileForOwner?.(owner);
+    if (!profile) return null;
+    return `id: ${streamId}:${seq}\ndata: ${JSON.stringify({ ...payload, profile, seq })}\n\n`;
+  }
+  if (payload.kind !== "bot") return null;
   const bot = payload.bot as (ProjectedTaskLike & {
     id?: string;
     threadId?: string;
@@ -270,18 +277,32 @@ export function createPersonalModelHelpers(deps: {
     const owner = userKeyOwner(auth);
     if (owner) deps.userKeys.setBotModel(owner, botId, selection);
   };
+  const profileForThread = <T extends { name?: string; email?: string; aboutMe?: string } | undefined>(
+    threadId: string,
+    fallback: T,
+  ): T | UserProfileView => {
+    if (!deps.enabled) return fallback;
+    const starterKey = personalThreadOwner(threadId, {
+      starters: deps.starters,
+      messagesFor: deps.messagesFor,
+      nobodyKey: deps.nobodyKey(),
+    });
+    const owner = starterKey ? deps.userKeys.ownerForSender({ id: starterKey }) : null;
+    return owner ? deps.userKeys.profileFor(owner) : ({ name: "", email: "", aboutMe: "" } as UserProfileView);
+  };
   const turnLookup = (): PersonalModelLookup => ({
     enabled: deps.enabled,
     ownerForSender: (s) => deps.userKeys.ownerForSender(s),
     projectInstances: (o, list) => deps.userKeys.projectInstances(o, list),
     resolveBotModel: (o, b, list) => deps.userKeys.resolveBotModel(o, b, list),
+    profileForOwner: (o) => deps.userKeys.profileFor(o),
     starters: deps.starters,
     messagesFor: deps.messagesFor,
     ...(deps.activeLeaf ? { activeLeaf: deps.activeLeaf } : {}),
     nobodyKey: deps.nobodyKey(),
     instances: deps.liveInstances,
   });
-  return { resolveForAuth, setPersonalBotModel, turnLookup };
+  return { resolveForAuth, setPersonalBotModel, turnLookup, profileForThread };
 }
 
 export async function resolvePersonalBotDefaults<T extends { profile?: { modelSelection?: unknown } }>(

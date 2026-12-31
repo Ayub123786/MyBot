@@ -478,7 +478,7 @@ import type { WebhookTrigger } from "../shared/webhooks.ts";
 import { AGENTS_NODE_FLAG, SPAWNED_PROXIES } from "./proxy-paths.ts";
 import { AGENTS_PROXY_ENV, agentsProxyLaunch, agentsToolBridgeEnv, applyAgentsBridge, bridgedToolTitle, turnEngine } from "./agents-bridge-switch.ts";
 import { harnessMcpTokenEnv } from "./harness-mcp-token.ts";
-import { createDatabaseRoutes, flushSupabaseSync, initSupabasePersistence, queueSupabaseConfigSync, queueSupabaseEnvironmentIdSync, queueSupabaseThreadStartersSync, queueSupabaseUserKeysSync } from "./supabase.ts"; import { UserKeyStore } from "./user-keys.ts"; import { createUserKeyRoutes } from "./routes/user-keys.ts"; import { fetchPersonalCatalog } from "./drivers/openai-compat.ts"; import { createPersonalModelHelpers, personalAudiencesFor, personalPersonKey, personalRoomModel, personalRoomOwner, personalSseFrame, personalSseOwner, personalThreadOwner, personalTurnModel, resolvePersonalBotDefaults, resolvePersonalThreadSend } from "./personal-chats.ts";
+import { createDatabaseRoutes, flushSupabaseSync, initSupabasePersistence, queueSupabaseConfigSync, queueSupabaseEnvironmentIdSync, queueSupabaseThreadStartersSync, queueSupabaseUserKeysSync } from "./supabase.ts"; import { UserKeyStore } from "./user-keys.ts"; import { createUserKeyRoutes } from "./routes/user-keys.ts"; import { createProfileRoutes } from "./routes/profile.ts"; import { fetchPersonalCatalog } from "./drivers/openai-compat.ts"; import { createPersonalModelHelpers, personalAudiencesFor, personalPersonKey, personalRoomModel, personalRoomOwner, personalSseFrame, personalSseOwner, personalThreadOwner, personalTurnModel, resolvePersonalBotDefaults, resolvePersonalThreadSend } from "./personal-chats.ts";
 import { loadBundledSkills, loadUserSkills, mergeSkills, renderSkillInstructions, selectBundledSkills, skillsLibraryEnabled, readSkillLibraryIndex } from "./skill-library.ts";
 import { runSkillsLibraryBootSweep } from "./skills-library-migration.ts";
 import { installedPlaybookInstructions } from "./installed-playbooks.ts";
@@ -787,11 +787,11 @@ bindDecisionRetention(() => decisionRetentionDays(cfg.decisions?.retentionDays))
 bindSafetyFloor(() => cfg);
 const decider = createDecider({ config: () => cfg, dataDir: DATA_DIR });
 const customDomainVerifier = createCustomDomainVerifier({ environmentId: ENVIRONMENT_ID });
-const emailSignIn = createEmailSignIn({ allow: signInAllowList }); const personalChatsEnabled = !CLOUD_HOME && !HOSTED_WORKSPACE && (emailSignIn.googleEnabled() || process.env.OMB_ISOLATE_USER_CHATS === "1"); const personalChatDeps = () => ({ starters: threadStarters, messagesFor: (id: string) => store.messagesFor(id), groupByThread: (id: string) => store.groupByThread(id), nobodyKey: CLOUD_NOBODY_KEY }); const { resolveForAuth: resolveModelForAuth, setPersonalBotModel, turnLookup: personalModelDeps } = createPersonalModelHelpers({ enabled: personalChatsEnabled, userKeys, fetchPersonalCatalog, readCompatBaseUrl: () => cfg.openaiCompat?.url ?? "", describeInstances: () => registry.describe(), liveInstances: () => registry.instances().map((inst) => ({ instanceId: inst.instanceId, driverKind: inst.driverKind, models: inst.models, snapshot: registry.lastSnapshot(inst.instanceId) })), starters: threadStarters, messagesFor: (id) => store.messagesFor(id), activeLeaf: (id) => store.activeLeaf(id), nobodyKey: () => CLOUD_NOBODY_KEY });
-const passwordSignIn = createPasswordSignIn();
+const emailSignIn = createEmailSignIn({ allow: signInAllowList }); const personalChatsEnabled = !CLOUD_HOME && !HOSTED_WORKSPACE && (emailSignIn.googleEnabled() || process.env.OMB_ISOLATE_USER_CHATS === "1"); const personalChatDeps = () => ({ starters: threadStarters, messagesFor: (id: string) => store.messagesFor(id), groupByThread: (id: string) => store.groupByThread(id), nobodyKey: CLOUD_NOBODY_KEY }); const { resolveForAuth: resolveModelForAuth, setPersonalBotModel, turnLookup: personalModelDeps, profileForThread: personalProfileFor } = createPersonalModelHelpers({ enabled: personalChatsEnabled, userKeys, fetchPersonalCatalog, readCompatBaseUrl: () => cfg.openaiCompat?.url ?? "", describeInstances: () => registry.describe(), liveInstances: () => registry.instances().map((inst) => ({ instanceId: inst.instanceId, driverKind: inst.driverKind, models: inst.models, snapshot: registry.lastSnapshot(inst.instanceId) })), starters: threadStarters, messagesFor: (id) => store.messagesFor(id), activeLeaf: (id) => store.activeLeaf(id), nobodyKey: () => CLOUD_NOBODY_KEY });
+const passwordSignIn = createPasswordSignIn(), googleOnlySignIn = () => !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.googleEnabled() && process.env.OMB_GOOGLE_ONLY !== "0";
 const accountAuthHandler = createAccountAuthHandler({
   cloudHome: Boolean(CLOUD_HOME), hostedWorkspace: HOSTED_WORKSPACE, remoteAccessRefusal: () => managedPolicy.remoteAccessRefusal(),
-  publicUrl, cloudPersonalRefusal: CLOUD_PERSONAL_REFUSAL, emailSignIn, passwordSignIn, sessions, sessionCookie: SESSION_COOKIE,
+  publicUrl, cloudPersonalRefusal: CLOUD_PERSONAL_REFUSAL, emailSignIn, passwordSignIn, googleOnly: googleOnlySignIn, sessions, sessionCookie: SESSION_COOKIE,
   environmentBase: () => ({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, sharedComputers: lendingEnabled() }),
   json, readBody,
 });
@@ -3232,7 +3232,7 @@ function previewSystemPrompt(bot: BotRecord) {
   });
   const privateWorkspace = instance && supportsWorkspaceFiles(instance.driverKind);
   const built = buildSystemPrompt(persona, bot.soul ?? "", [
-    { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(bot.threadId, cfg.profile)) },
+    { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(bot.threadId, personalProfileFor(bot.threadId, cfg.profile))) },
     {
       id: "setup",
       label: "Setup",
@@ -8944,7 +8944,7 @@ async function startTurn(
       // The tool bridge is decided here: the folder the turn is launched in is known, and the prompt is not built yet.
       applyAgentsBridge(threadId, integrations, cfg, bot, turnEngine(instance, providerConfigs(), registry.lastSnapshot(instance.instanceId), cwd));
       const prompt = buildSystemPrompt(persona, liveBot?.soul ?? bot.soul ?? "", [
-        { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, cfg.profile)) },
+        { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, personalProfileFor(threadId, cfg.profile))) },
         { id: "setup", label: "Setup", text: setupSystemPrompt(setupMode, {
           skills: skillAuthoring,
           cwd: liveBot?.cwd ?? bot.cwd,
@@ -10781,7 +10781,7 @@ async function runClaimedGroupMemberTurn(
   }
   applyAgentsBridge(threadId, integrations, cfg, bot, turnEngine(instance, providerConfigs(), registry.lastSnapshot(instance.instanceId), cwd));
   const roomSystem = buildSystemPrompt(system, store.bot(bot.id)?.soul ?? bot.soul ?? "", [
-    { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, cfg.profile)) },
+    { id: "user-profile", label: "About the user", text: userProfileSystemPrompt(teamHost.profileFor(threadId, personalProfileFor(threadId, cfg.profile))) },
     { id: "files", label: "File locations", text: workspace ? workspaceLocationsPrompt(bot.id, cwd, readyBot.cwd, { attachFile: Boolean(integrations.agents) && !CLOUD_HOME && !HOSTED_WORKSPACE }) : "" },
     { id: "shell", label: "Long-running commands", text: workspace ? longCommandsPrompt(roomComputerPromptKind) : "" },
     { id: "mcp", label: "MCP servers", text: customMcpPrompt(Object.keys(integrations.custom ?? {})) },
@@ -13230,7 +13230,7 @@ ROUTES.push(createThreadRoutes({
   companionMutationToken: () => companionMutationToken,
   cliOwnerToken: () => cliOwnerToken,
   pageSize, messagePage, messageWindow, publicBotQueuedMessages, publicGroupState, wireBot,
-  botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo, coordinator, groupThreadIsWorking, personalViewer: (auth) => (personalChatsEnabled ? personalPersonKey(auth) : null), personalThreadOwner: (threadId) => personalThreadOwner(threadId, personalChatDeps()), personalBotModelResolver: resolveModelForAuth,
+  botComputerControlSnapshot, messageFileRootsForThread, viewerFor, visibleTo, coordinator, groupThreadIsWorking, personalViewer: (auth) => (personalChatsEnabled ? personalPersonKey(auth) : null), personalThreadOwner: (threadId) => personalThreadOwner(threadId, personalChatDeps()), personalBotModelResolver: resolveModelForAuth, readBackupAttachment: (name) => userKeys.readAvatarAttachment(name),
 }));
 ROUTES.push(createBotCreateRoutes({
   store, cfg, presetStore, orgInstallStatuses,
@@ -13443,7 +13443,7 @@ ROUTES.push(createConfigRoutes({
   store, cfg, registry, sessions, browserCleanup, browserLive, browserRuntime, usedBrowserSessions, decider,
   sharedComputers, sharedComputerControl, closeBrowser, browserEngineSwitched,
   hostedModels: Boolean(hostedModels),
-  cloudHome: Boolean(CLOUD_HOME),
+  cloudHome: Boolean(CLOUD_HOME), personalChatsEnabled, userKeys,
   lendingEnabled, providerConfigs, localVmIdleMs, localVmIdles, localVmActiveThreads, localVmLifecycleBusy,
   localVmImageBusy: { get: () => localVmImageBusy },
   localVmModeChangeBusy: { set: (busy) => { localVmModeChangeBusy = busy; } },
@@ -13457,7 +13457,7 @@ ROUTES.push(createInstanceRoutes({
   providerConfigBusy: { get: () => providerConfigBusy, set: (busy) => { providerConfigBusy = busy; } },
   providerInstancesChanging, describeInstances, persistProviderInstance, configStatus, broadcast, testCliBinary,
   cliProbeEnvironment, threadBusy, botForThread, activeGroupTurnForBot,
-}), createUserKeyRoutes({ userKeys, readCompatBaseUrl: () => cfg.openaiCompat?.url ?? "", hostedModels: Boolean(hostedModels), describePersonalInstances: describeInstances, fetchCatalog: fetchPersonalCatalog }));
+}), createUserKeyRoutes({ userKeys, readCompatBaseUrl: () => cfg.openaiCompat?.url ?? "", hostedModels: Boolean(hostedModels), describePersonalInstances: describeInstances, fetchCatalog: fetchPersonalCatalog }), createProfileRoutes({ cfg, userKeys, personalChatsEnabled, configStatus, broadcast }));
 ROUTES.push(createMcpServerRoutes({
   cfg, sessions, mcpOAuth,
   cloudHome: CLOUD_HOME,
@@ -13664,16 +13664,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     // Two public routes come first; everything else needs the loopback owner or a paired session with the right scope.
     if (method === "GET" && !path.startsWith("/api/") && !path.startsWith("/.well-known/") && (moveFreeze.screen(path) ? (res.writeHead(302, { location: moveFreeze.screen(path)!, "cache-control": "no-store" }).end(), true) : serveStatic(res, path))) return;
     if (method === "GET" && path === "/.well-known/openmausbot/environment") {
-      return json(res, 200, environmentDescriptor({
-        environmentId: ENVIRONMENT_ID,
-        ...TEAM_LABEL,
-        desktopManaged: DESKTOP_MANAGED,
-        emailSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.enabled(),
-        googleSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.googleEnabled(),
-        passwordSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && passwordSignIn.enabled(),
-        sharedComputers: lendingEnabled(),
-        cloudHome: Boolean(CLOUD_HOME),
-      }));
+      const restrictedToGoogle = googleOnlySignIn();
+      return json(res, 200, environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && !restrictedToGoogle && emailSignIn.enabled(), googleSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && emailSignIn.googleEnabled(), ...(restrictedToGoogle ? { googleOnly: true } : {}), passwordSignIn: !HOSTED_WORKSPACE && !CLOUD_HOME && !restrictedToGoogle && passwordSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME) }));
     }
     const domainCheck = /^\/\.well-known\/openmausbot\/domain-check\/([a-f0-9]{64})$/.exec(path);
     if (method === "GET" && domainCheck) {
@@ -13684,6 +13676,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     if (await accountAuthHandler({ req, res, method, path })) return;
     if (cloudSigned && await cloudSigned({ req, res, url, path, method })) return;
     if (method === "POST" && path === "/api/auth/pair") {
+      if (googleOnlySignIn()) return json(res, 403, { error: "Sign in with Google is required on this server." });
       // JSON only: a cross-site HTML form cannot send this content type without a preflight, so no unused code is planted as a session.
       if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) {
         return json(res, 415, { error: "send the pairing code as JSON (content-type: application/json)" });
@@ -13706,7 +13699,8 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
         console.warn(`pairing refused from ${requestSource(req)}: ${result.error}`);
         return json(res, result.status, { error: result.error });
       }
-      const environment = environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: !CLOUD_HOME && emailSignIn.enabled(), googleSignIn: !CLOUD_HOME && emailSignIn.googleEnabled(), passwordSignIn: !CLOUD_HOME && passwordSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME) });
+      const restrictedToGoogle = googleOnlySignIn();
+      const environment = environmentDescriptor({ environmentId: ENVIRONMENT_ID, ...TEAM_LABEL, desktopManaged: DESKTOP_MANAGED, emailSignIn: !CLOUD_HOME && !restrictedToGoogle && emailSignIn.enabled(), googleSignIn: !CLOUD_HOME && emailSignIn.googleEnabled(), ...(restrictedToGoogle ? { googleOnly: true } : {}), passwordSignIn: !CLOUD_HOME && !restrictedToGoogle && passwordSignIn.enabled(), sharedComputers: lendingEnabled(), cloudHome: Boolean(CLOUD_HOME) });
       if (wantsCookie) {
         const previous = browser ? sessions.authenticate(parseCookies(req.headers.cookie).get(SESSION_COOKIE)) : null;
         if (previous && previous.id !== result.session.id) sessions.revoke(previous.id);
@@ -13718,6 +13712,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     }
     // The companion apps' pairing route: same window, lockout and single-use exchange as /api/auth/pair; redeeming the credential IS the sign-in.
     if (method === "POST" && path === "/api/pair") {
+      if (googleOnlySignIn()) return json(res, 403, { error: "Sign in with Google is required on this server." });
       if (!/^application\/json\b/i.test(String(req.headers["content-type"] ?? ""))) {
         return json(res, 415, { error: "send the pairing credential as JSON (content-type: application/json)" });
       }

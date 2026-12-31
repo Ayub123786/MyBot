@@ -39,6 +39,8 @@ export interface EnvironmentDescriptor {
     emailSignIn?: boolean;
     /** Whether /pair offers "Continue with Google" (Supabase Google OAuth + sign-in allow-list). */
     googleSignIn?: boolean;
+    /** Whether /pair restricts authentication strictly to Google Sign-In. */
+    googleOnly?: boolean;
     /** Whether /pair offers "sign in with password" (OMB_SIGNIN_PASSWORD is set). */
     passwordSignIn?: boolean;
     /** GET /api/threads/:id/job answers, long-polled (the headless CLI needs it). */
@@ -123,7 +125,7 @@ export function serverVersion(root = SERVER_ROOT): string {
   return "unknown";
 }
 
-export function environmentDescriptor(input: { environmentId: string; desktopManaged: boolean; emailSignIn?: boolean; googleSignIn?: boolean; passwordSignIn?: boolean; sharedComputers?: boolean; cloudHome?: boolean; label?: string }): EnvironmentDescriptor {
+export function environmentDescriptor(input: { environmentId: string; desktopManaged: boolean; emailSignIn?: boolean; googleSignIn?: boolean; googleOnly?: boolean; passwordSignIn?: boolean; sharedComputers?: boolean; cloudHome?: boolean; label?: string }): EnvironmentDescriptor {
   return {
     environmentId: input.environmentId,
     label: input.label?.trim() || process.env.OMB_ENVIRONMENT_LABEL?.trim() || process.env.RENDER_SERVICE_NAME?.trim() || hostname(),
@@ -139,6 +141,7 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
       selfUpdate: input.desktopManaged ? "desktop-managed" : "operator",
       emailSignIn: input.emailSignIn === true,
       ...(input.googleSignIn === true ? { googleSignIn: true as const } : {}),
+      ...(input.googleOnly === true ? { googleOnly: true as const } : {}),
       ...(input.passwordSignIn === true ? { passwordSignIn: true as const } : {}),
       jobs: true,
     },

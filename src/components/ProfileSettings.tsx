@@ -53,7 +53,9 @@ function croppedPhoto(file: File, zoom: number): Promise<File> {
     if (!context) throw new Error("canvas-unavailable");
     context.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, PHOTO_STORED_SIDE, PHOTO_STORED_SIDE);
     const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error("image-encode-failed")), "image/webp", 0.9));
-    return new File([blob], "profile-photo.webp", { type: "image/webp" });
+    const mime = blob.type === "image/png" || blob.type === "image/jpeg" || blob.type === "image/webp" ? blob.type : "image/webp";
+    const ext = mime === "image/png" ? "png" : mime === "image/jpeg" ? "jpg" : "webp";
+    return new File([blob], `profile-photo.${ext}`, { type: mime });
   });
 }
 
@@ -75,7 +77,7 @@ function ProfilePhoto() {
     if (draftRef.current) URL.revokeObjectURL(draftRef.current.previewUrl);
   }, []);
   const store = async (next: string) => {
-    const config = await api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify({ profile: { avatarUrl: next } }) });
+    const config = await api<ConfigStatus>("/api/profile", { method: "PUT", body: JSON.stringify({ profile: { avatarUrl: next } }) });
     dispatch({ type: "profileSaved", profile: { avatarUrl: config.profile?.avatarUrl } });
   };
   const pick = (file: File | undefined) => {
@@ -147,39 +149,83 @@ export function ProfileFields() {
   const { state, dispatch } = useStore();
   const [name, setName] = useState(state.config?.profile?.name ?? "");
   const [email, setEmail] = useState(state.config?.profile?.email ?? "");
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const latestRef = useRef({ name, email });
+  const savedRef = useRef({ name: state.config?.profile?.name ?? "", email: state.config?.profile?.email ?? "" });
+  latestRef.current = { name, email };
+
   useEffect(() => {
-    setName(state.config?.profile?.name ?? "");
-    setEmail(state.config?.profile?.email ?? "");
+    const nextName = state.config?.profile?.name ?? "";
+    const nextEmail = state.config?.profile?.email ?? "";
+    savedRef.current = { name: nextName, email: nextEmail };
+    setName(nextName);
+    setEmail(nextEmail);
   }, [state.config?.profile?.name, state.config?.profile?.email]);
 
-  const save = () => {
-    void fetch("/api/config", {
+  const save = (override?: { name: string; email: string }) => {
+    const target = override ?? latestRef.current;
+    const trimmedName = target.name.trim();
+    const trimmedEmail = target.email.trim().toLowerCase();
+    setSaveStatus("saving");
+    void api<ConfigStatus>("/api/profile", {
       method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ profile: { name: name.trim(), email: email.trim().toLowerCase() } }),
+      body: JSON.stringify({ profile: { name: trimmedName, email: trimmedEmail } }),
+      timeoutMs: 10_000,
     })
-      .then((r) => { if (!r.ok) throw new Error("Profile save failed"); return r.json(); })
-      .then((config: ConfigStatus) => {
-        if (config.profile) dispatch({ type: "profileSaved", profile: { name: config.profile.name, email: config.profile.email } });
+      .then((config) => {
+        if (config.profile) {
+          savedRef.current = { name: config.profile.name, email: config.profile.email };
+          dispatch({ type: "profileSaved", profile: { name: config.profile.name, email: config.profile.email } });
+        }
+        setSaveStatus("saved");
       })
-      .catch(() => {});
+      .catch(() => setSaveStatus("error"));
   };
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (latestRef.current.name.trim() !== savedRef.current.name || latestRef.current.email.trim().toLowerCase() !== savedRef.current.email) {
+        save();
+      }
+    }, 600);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name, email]);
 
   const inputClass =
     "w-full rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[14px] text-ink placeholder:text-ink-secondary focus:outline-none";
   return (
     <div className="flex flex-col gap-3">
       <ProfilePhoto />
-      <input aria-label={t("settings.profile.name")} value={name} onChange={(e) => setName(e.target.value)} onBlur={save} placeholder={t("settings.profile.name")} className={inputClass} />
+      <input
+        aria-label={t("settings.profile.name")}
+        value={name}
+        onChange={(e) => { setName(e.target.value); if (saveStatus !== "idle") setSaveStatus("idle"); }}
+        onBlur={() => save()}
+        placeholder={t("settings.profile.name")}
+        className={inputClass}
+      />
       <input
         type="email"
         aria-label={t("phone.signIn.email")}
         value={email}
-        onChange={(e) => setEmail(e.target.value)}
-        onBlur={save}
+        onChange={(e) => { setEmail(e.target.value); if (saveStatus !== "idle") setSaveStatus("idle"); }}
+        onBlur={() => save()}
         placeholder="you@example.com"
         className={inputClass}
       />
+      {saveStatus !== "idle" && (
+        <div className="min-h-4 text-[12px]" role="status">
+          {saveStatus === "saving" && <span className="text-ink-secondary">{t("settings.profile.saving")}</span>}
+          {saveStatus === "saved" && <span className="text-success">{t("settings.profile.saved")}</span>}
+          {saveStatus === "error" && (
+            <span className="text-danger">
+              {t("settings.profile.saveError")}{" "}
+              <button type="button" onClick={() => save()} className="underline">{t("settings.profile.retry")}</button>
+            </span>
+          )}
+        </div>
+      )}
       <AboutMeSettings />
     </div>
   );

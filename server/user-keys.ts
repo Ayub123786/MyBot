@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { botAvatarUrlSchema } from "../shared/bot-avatar.ts";
 import type { ModelCatalog, ModelSelection } from "./contracts.ts";
 import { PROVIDER_KEY_KINDS, providerBaseUrl, type ProviderKeyKind } from "./provider-key-check.ts";
 import { KEY_REJECTED_REASON, keyRejected } from "./key-rejections.ts";
@@ -28,10 +29,28 @@ export function isPersonalKeyProvider(value: unknown): value is PersonalKeyProvi
   return typeof value === "string" && (PERSONAL_KEY_PROVIDERS as readonly string[]).includes(value);
 }
 
+export interface StoredUserProfile {
+  name?: string;
+  email?: string;
+  aboutMe?: string;
+  avatarUrl?: string;
+  avatarFile?: string;
+  avatarMime?: string;
+  avatarBase64?: string;
+}
+
+export interface UserProfileView {
+  name: string;
+  email: string;
+  aboutMe: string;
+  avatarUrl?: string;
+}
+
 export interface StoredUserKeys {
   keys: Partial<Record<PersonalKeyProvider, string>>;
   openaiCompatUrl?: string;
   botModels?: Record<string, ModelSelection>;
+  profile?: StoredUserProfile;
   updatedAt?: string;
 }
 
@@ -155,14 +174,31 @@ function loadUserKeysFile(filePath: string): UserKeysFile {
       const compatUrl = typeof (entry as { openaiCompatUrl?: unknown }).openaiCompatUrl === "string"
         ? (entry as { openaiCompatUrl: string }).openaiCompatUrl.trim()
         : undefined;
+      const rawProfile = (entry as { profile?: unknown }).profile;
+      let profile: StoredUserProfile | undefined;
+      if (rawProfile && typeof rawProfile === "object" && !Array.isArray(rawProfile)) {
+        const rec = rawProfile as Record<string, unknown>;
+        const next: StoredUserProfile = {};
+        if (typeof rec.name === "string") next.name = rec.name;
+        if (typeof rec.email === "string") next.email = rec.email;
+        if (typeof rec.aboutMe === "string") next.aboutMe = rec.aboutMe;
+        if (typeof rec.avatarUrl === "string" && (rec.avatarUrl === "" || botAvatarUrlSchema.safeParse(rec.avatarUrl).success)) {
+          next.avatarUrl = rec.avatarUrl;
+        }
+        if (typeof rec.avatarFile === "string" && rec.avatarFile.trim()) next.avatarFile = rec.avatarFile.trim();
+        if (typeof rec.avatarMime === "string" && rec.avatarMime.trim()) next.avatarMime = rec.avatarMime.trim();
+        if (typeof rec.avatarBase64 === "string" && rec.avatarBase64.trim()) next.avatarBase64 = rec.avatarBase64.trim();
+        if (Object.keys(next).length > 0) profile = next;
+      }
       const updatedAt = typeof (entry as { updatedAt?: unknown }).updatedAt === "string"
         ? (entry as { updatedAt: string }).updatedAt
         : undefined;
-      if (Object.keys(keys).length > 0 || compatUrl || Object.keys(botModels).length > 0) {
+      if (Object.keys(keys).length > 0 || compatUrl || Object.keys(botModels).length > 0 || profile) {
         users[owner] = {
           keys,
           ...(compatUrl ? { openaiCompatUrl: compatUrl } : {}),
           ...(Object.keys(botModels).length > 0 ? { botModels } : {}),
+          ...(profile ? { profile } : {}),
           ...(updatedAt ? { updatedAt } : {}),
         };
       }
@@ -256,13 +292,15 @@ export class UserKeyStore {
     }
 
     const botModels = existing?.botModels && Object.keys(existing.botModels).length > 0 ? existing.botModels : undefined;
-    if (Object.keys(nextKeys).length === 0 && !nextCompatUrl && !botModels) {
+    const profile = existing?.profile && Object.keys(existing.profile).length > 0 ? existing.profile : undefined;
+    if (Object.keys(nextKeys).length === 0 && !nextCompatUrl && !botModels && !profile) {
       delete this.data.users[owner];
     } else {
       this.data.users[owner] = {
         keys: nextKeys,
         ...(nextCompatUrl ? { openaiCompatUrl: nextCompatUrl } : {}),
         ...(botModels ? { botModels } : {}),
+        ...(profile ? { profile } : {}),
         updatedAt: new Date().toISOString(),
       };
     }
@@ -319,9 +357,84 @@ export class UserKeyStore {
       keys: existing?.keys ?? {},
       ...(existing?.openaiCompatUrl ? { openaiCompatUrl: existing.openaiCompatUrl } : {}),
       botModels: nextModels,
+      ...(existing?.profile ? { profile: existing.profile } : {}),
       updatedAt: new Date().toISOString(),
     };
     this.persist();
+  }
+
+  profileFor(authOrOwner: RequestAuth | string | null, fallbackEmail?: string): UserProfileView {
+    const owner = typeof authOrOwner === "string" || authOrOwner === null
+      ? authOrOwner
+      : userKeyOwner(authOrOwner);
+    const sessionEmail = typeof authOrOwner === "object" && authOrOwner !== null && authOrOwner.kind === "session"
+      ? (authOrOwner.session.email?.trim() ?? "")
+      : "";
+    const ownerEmail = owner?.startsWith("email:") ? owner.slice("email:".length) : "";
+    const defaultEmail = sessionEmail || fallbackEmail || ownerEmail;
+    const saved = owner ? this.data.users[owner]?.profile : undefined;
+    const avatarUrl = saved?.avatarUrl?.trim();
+    return {
+      name: saved?.name ?? "",
+      email: saved?.email !== undefined ? saved.email : defaultEmail,
+      aboutMe: saved?.aboutMe ?? "",
+      ...(avatarUrl ? { avatarUrl } : {}),
+    };
+  }
+
+  updateProfile(
+    owner: string,
+    patch: { name?: string; email?: string; aboutMe?: string; avatarUrl?: string },
+    readAvatarBytes?: (fileName: string) => { bytes: Buffer; mime: string } | null,
+  ): UserProfileView {
+    const existing = this.data.users[owner];
+    const nextProfile: StoredUserProfile = { ...existing?.profile };
+    if (patch.name !== undefined) nextProfile.name = patch.name;
+    if (patch.email !== undefined) nextProfile.email = patch.email;
+    if (patch.aboutMe !== undefined) nextProfile.aboutMe = patch.aboutMe;
+    if (patch.avatarUrl !== undefined) {
+      if (patch.avatarUrl === "") {
+        delete nextProfile.avatarUrl;
+        delete nextProfile.avatarFile;
+        delete nextProfile.avatarMime;
+        delete nextProfile.avatarBase64;
+      } else {
+        if (!botAvatarUrlSchema.safeParse(patch.avatarUrl).success) {
+          throw Object.assign(new Error("Invalid avatarUrl"), { status: 400 });
+        }
+        nextProfile.avatarUrl = patch.avatarUrl;
+        const fileName = patch.avatarUrl.slice("/api/attachments/".length);
+        const stored = readAvatarBytes?.(fileName);
+        if (stored && stored.bytes.byteLength <= 1_500_000) {
+          nextProfile.avatarFile = fileName;
+          nextProfile.avatarMime = stored.mime;
+          nextProfile.avatarBase64 = stored.bytes.toString("base64");
+        }
+      }
+    }
+    this.data.users[owner] = {
+      keys: existing?.keys ?? {},
+      ...(existing?.openaiCompatUrl ? { openaiCompatUrl: existing.openaiCompatUrl } : {}),
+      ...(existing?.botModels ? { botModels: existing.botModels } : {}),
+      profile: nextProfile,
+      updatedAt: new Date().toISOString(),
+    };
+    this.persist();
+    return this.profileFor(owner);
+  }
+
+  readAvatarAttachment(name: string): { bytes: Buffer; mime: string } | null {
+    for (const entry of Object.values(this.data.users)) {
+      const p = entry.profile;
+      if (p?.avatarFile === name && p.avatarBase64 && p.avatarMime) {
+        try {
+          return { bytes: Buffer.from(p.avatarBase64, "base64"), mime: p.avatarMime };
+        } catch {
+          return null;
+        }
+      }
+    }
+    return null;
   }
 
   /**

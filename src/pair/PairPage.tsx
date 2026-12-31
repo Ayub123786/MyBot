@@ -30,7 +30,8 @@ export function pairsAutomatically(initialCode: string | null, desktop = typeof 
   return Boolean(initialCode) && desktop;
 }
 
-export function pairIntro({ mode, sent, email, cloudHome, googleSignIn }: { mode: "password" | "email" | "code" | null; sent: boolean; email: string; cloudHome: boolean; googleSignIn?: boolean }): string {
+export function pairIntro({ mode, sent, email, cloudHome, googleSignIn, googleOnly }: { mode: "password" | "email" | "code" | null; sent: boolean; email: string; cloudHome: boolean; googleSignIn?: boolean; googleOnly?: boolean }): string {
+  if (googleOnly) return "Sign in with your Google account to continue.";
   if (mode === "email" && sent) return `We emailed a sign-in link and code to ${email}. Click the link in the email or enter the code below.`;
   if (googleSignIn && mode === "password") return "Continue with Google or enter the server password to sign in.";
   if (googleSignIn && mode === "email") return "Continue with Google, or enter your email for a one-time code.";
@@ -103,6 +104,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
   const emailOffered = environment?.capabilities.emailSignIn === true;
   const googleOffered = environment?.capabilities.googleSignIn === true;
   const passwordOffered = environment?.capabilities.passwordSignIn === true;
+  const googleOnly = googleOffered && (environment?.capabilities.googleOnly === true || (!emailOffered && !passwordOffered));
   const cloudHome = environment?.capabilities.cloudHome === true;
 
   async function submitCode(e: React.FormEvent) {
@@ -160,10 +162,10 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
         {opening ? (
           <p role="status" className="text-[20px] font-semibold">{cloudHome ? "Opening the Cloud…" : `Connecting to ${environment?.label ?? `this ${APP_NAME}`}…`}</p>
         ) : <>
-        <h1 className="text-[20px] font-semibold">{cloudHome ? "My Cloud" : `${mode === "email" || mode === "password" ? "Sign in to" : "Connect to"} ${environment?.label ?? `this ${APP_NAME}`}`}</h1>
+        <h1 className="text-[20px] font-semibold">{cloudHome ? "My Cloud" : `${googleOnly || mode === "email" || mode === "password" ? "Sign in to" : "Connect to"} ${environment?.label ?? `this ${APP_NAME}`}`}</h1>
         <p className="mt-1.5 text-[13.5px] leading-relaxed text-ink-secondary">
           {environment && !cloudHome ? `Version ${environment.version} on ${environment.platform}. ` : ""}
-          {pairIntro({ mode, sent, email, cloudHome, googleSignIn: googleOffered })}
+          {pairIntro({ mode, sent, email, cloudHome, googleSignIn: googleOffered, googleOnly })}
         </p>
         {reasonWorthShowing(reason) && !connected ? <p className="mt-3 text-[13px] text-ink-secondary">{reasonWorthShowing(reason)}</p> : null}
         {error && cloudHome && initialCode ? <p className="mt-3 text-[13px] text-ink-secondary">This link has expired or was already used. In the {APP_NAME} app on your computer, open Settings → {APP_NAME} Cloud and choose Open the Cloud.</p> : null}
@@ -195,14 +197,17 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
                   </svg>
                   Continue with Google
                 </button>
-                <div className="mt-5 flex items-center gap-3 text-[12px] text-ink-secondary">
-                  <span className="h-px flex-1 bg-hairline/40" />
-                  <span>or</span>
-                  <span className="h-px flex-1 bg-hairline/40" />
-                </div>
+                {error && googleOnly ? <p className="mt-3 text-[13px] text-danger">{error}</p> : null}
+                {!googleOnly ? (
+                  <div className="mt-5 flex items-center gap-3 text-[12px] text-ink-secondary">
+                    <span className="h-px flex-1 bg-hairline/40" />
+                    <span>or</span>
+                    <span className="h-px flex-1 bg-hairline/40" />
+                  </div>
+                ) : null}
               </>
             ) : null}
-            {mode === "password" ? (
+            {googleOnly ? null : mode === "password" ? (
           <form onSubmit={submitPassword}>
             <label className={fieldLabel} htmlFor="signin-password">
               Password
@@ -327,7 +332,7 @@ export function PairPage({ initialCode, initialEmail = null, reason }: { initial
               </button>
             ) : null}
           </form>
-        )}
+        ) /* end non-googleOnly modes */}
         </>
         )}
       </div>

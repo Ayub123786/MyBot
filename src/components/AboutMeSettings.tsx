@@ -12,7 +12,7 @@ export function AboutMeSettings() {
   let controller = drafts.get(dispatch);
   if (!controller) {
     controller = createAboutMeDraft(confirmed, async (sent) => {
-      const config = await api<ConfigStatus>("/api/config", {
+      const config = await api<ConfigStatus>("/api/profile", {
         method: "PUT", body: JSON.stringify({ profile: { aboutMe: sent } }), timeoutMs: 10_000,
       });
       dispatch({ type: "profileSaved", profile: { aboutMe: config.profile?.aboutMe ?? sent } });

@@ -8,6 +8,7 @@ import { createEmailSignIn } from "./account-signin.ts";
 import { createOpenAIChatRuntime } from "./drivers/openai-chat.ts";
 import { requiredScope, type RequestAuth } from "./request-auth.ts";
 import { createAccountAuthHandler } from "./routes/account-auth.ts";
+import { createProfileRoutes } from "./routes/profile.ts";
 import { createUserKeyRoutes } from "./routes/user-keys.ts";
 import { PASS } from "./routes/table.ts";
 import { SessionRegistry } from "./sessions.ts";
@@ -384,5 +385,105 @@ describe("createOpenAIChatRuntime per-turn apiKeyOverride", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+});
+
+describe("per-user profile isolation & Google-only auth", () => {
+  it("stores independent profiles per signed-in user including client sessions and persists avatar bytes", async () => {
+    const dir = makeTempDir();
+    const store = new UserKeyStore(dir);
+    const alice = sessionAuth("alice@gmail.com", ["admin", "client"], "s-alice");
+    const bob = sessionAuth("bob@gmail.com", ["client"], "s-bob");
+
+    expect(requiredScope("GET", "/api/profile")).toBe("client");
+    expect(requiredScope("PUT", "/api/profile")).toBe("client");
+
+    const avatarFile = "123e4567-e89b-42d3-a456-426614174000.webp";
+    const avatarBytes = Buffer.from("webp-avatar-bytes");
+    store.updateProfile("email:bob@gmail.com", {
+      name: "Bob",
+      email: "bob@gmail.com",
+      aboutMe: "Prefers concise summaries",
+      avatarUrl: `/api/attachments/${avatarFile}`,
+    }, (name) => name === avatarFile ? { bytes: avatarBytes, mime: "image/webp" } : null);
+
+    expect(store.profileFor(alice)).toEqual({ name: "", email: "alice@gmail.com", aboutMe: "" });
+    expect(store.profileFor(bob)).toEqual({
+      name: "Bob",
+      email: "bob@gmail.com",
+      aboutMe: "Prefers concise summaries",
+      avatarUrl: `/api/attachments/${avatarFile}`,
+    });
+
+    const reloaded = new UserKeyStore(dir);
+    expect(reloaded.readAvatarAttachment(avatarFile)?.bytes.equals(avatarBytes)).toBe(true);
+
+    const handler = createProfileRoutes({
+      cfg: { profile: { name: "Shared Admin", email: "admin@example.com" } },
+      userKeys: reloaded,
+      personalChatsEnabled: true,
+      configStatus: () => ({}),
+      broadcast: () => {},
+    });
+    const bobRes = { statusCode: 0, body: null as unknown } as unknown as ServerResponse & { statusCode: number; body: unknown };
+    await handler({
+      req: {} as IncomingMessage,
+      res: bobRes,
+      url: new URL("http://localhost/api/profile"),
+      path: "/api/profile",
+      method: "PUT",
+      auth: bob,
+      json: (res, status, payload) => {
+        (res as { statusCode: number; body?: unknown }).statusCode = status;
+        (res as { statusCode: number; body?: unknown }).body = payload;
+      },
+      readBody: async () => ({ profile: { name: "Bob Updated", email: "bob@gmail.com" } }),
+    });
+    expect(bobRes.statusCode).toBe(200);
+    expect((bobRes.body as { profile: { name: string } }).profile.name).toBe("Bob Updated");
+    expect(reloaded.profileFor(alice).name).toBe("");
+  });
+
+  it("refuses password and email OTP sign-in when Google-only is enabled while keeping Google accessToken login", async () => {
+    const dir = makeTempDir();
+    const supabaseClient = {
+      auth: {
+        getUser: async (jwt: string) =>
+          jwt === "google-jwt"
+            ? { data: { user: { id: "g-1", email: "user@gmail.com" } }, error: null }
+            : { data: { user: null }, error: { message: "bad", status: 401 } },
+      },
+    } as unknown as SupabaseClient;
+    const emailSignIn = createEmailSignIn({
+      allow: { admins: ["user@gmail.com"], members: [] },
+      env: { SUPABASE_URL: "https://proj.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role" },
+      supabaseClient,
+    });
+    const sessions = new SessionRegistry({ file: join(dir, "sessions.json") });
+    const invoke = async (path: string, body: unknown) => {
+      const handler = createAccountAuthHandler({
+        cloudHome: false,
+        cloudPersonalRefusal: "personal",
+        emailSignIn,
+        passwordSignIn: { enabled: () => true, verify: () => ({ ok: true, scopes: ["admin", "client"] }) },
+        googleOnly: true,
+        sessions,
+        sessionCookie: "omb_session_1",
+        environmentBase: () => ({ environmentId: "env-1", desktopManaged: false, sharedComputers: false }),
+        json: (res, status, payload) => {
+          (res as { statusCode: number; body?: unknown }).statusCode = status;
+          (res as { statusCode: number; body?: unknown }).body = payload;
+        },
+        readBody: async () => body,
+      });
+      const res = { setHeader: () => {}, statusCode: 0, body: null as unknown } as unknown as ServerResponse & { statusCode: number; body: unknown };
+      await handler({ req: { headers: { "content-type": "application/json" } } as IncomingMessage, res, method: "POST", path });
+      return res;
+    };
+
+    expect((await invoke("/api/auth/password", { password: "secret" })).statusCode).toBe(403);
+    expect((await invoke("/api/auth/email/start", { email: "user@gmail.com" })).statusCode).toBe(403);
+    expect((await invoke("/api/auth/email/verify", { email: "user@gmail.com", code: "123456" })).statusCode).toBe(403);
+    expect((await invoke("/api/auth/email/verify", { accessToken: "google-jwt" })).statusCode).toBe(200);
   });
 });

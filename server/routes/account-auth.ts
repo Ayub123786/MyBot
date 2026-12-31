@@ -14,9 +14,10 @@ export interface AccountAuthDeps {
   cloudPersonalRefusal: string;
   emailSignIn: EmailSignIn;
   passwordSignIn: PasswordSignIn;
+  googleOnly?: boolean | (() => boolean);
   sessions: SessionRegistry;
   sessionCookie: string;
-  environmentBase: () => Omit<Parameters<typeof environmentDescriptor>[0], "emailSignIn" | "googleSignIn" | "passwordSignIn">;
+  environmentBase: () => Omit<Parameters<typeof environmentDescriptor>[0], "emailSignIn" | "googleSignIn" | "googleOnly" | "passwordSignIn">;
   json: typeof jsonFn;
   readBody: typeof readBodyFn;
 }
@@ -33,9 +34,13 @@ const EMAIL_START_PATH = "/api/auth/email/start";
 const EMAIL_VERIFY_PATH = "/api/auth/email/verify";
 const GOOGLE_START_PATH = "/api/auth/google/start";
 
+const GOOGLE_ONLY_ERROR = "Sign in with Google is required on this server.";
+
 /** Handle pre-auth email, Google OAuth, and password sign-in requests; returns true if the request was answered. */
 export function createAccountAuthHandler(deps: AccountAuthDeps): (ctx: AccountAuthContext) => Promise<boolean> {
-  const { cloudHome, hostedWorkspace, remoteAccessRefusal, publicUrl, cloudPersonalRefusal, emailSignIn, passwordSignIn, sessions, sessionCookie, environmentBase, json, readBody } = deps;
+  const { cloudHome, hostedWorkspace, remoteAccessRefusal, publicUrl, cloudPersonalRefusal, emailSignIn, passwordSignIn, googleOnly, sessions, sessionCookie, environmentBase, json, readBody } = deps;
+  const isGoogleOnly = () => !cloudHome && !hostedWorkspace && emailSignIn.googleEnabled()
+    && (googleOnly === undefined ? process.env.OMB_GOOGLE_ONLY !== "0" : typeof googleOnly === "function" ? googleOnly() : googleOnly);
 
   return async ({ req, res, method, path }) => {
     if (method === "GET" && path === GOOGLE_START_PATH) {
@@ -79,6 +84,10 @@ export function createAccountAuthHandler(deps: AccountAuthDeps): (ctx: AccountAu
     }
 
     if (isPassword) {
+      if (isGoogleOnly()) {
+        json(res, 403, { error: GOOGLE_ONLY_ERROR });
+        return true;
+      }
       if (!passwordSignIn.enabled()) {
         json(res, 404, { error: "password sign-in is not configured on this server" });
         return true;
@@ -98,6 +107,7 @@ export function createAccountAuthHandler(deps: AccountAuthDeps): (ctx: AccountAu
         ...environmentBase(),
         emailSignIn: emailSignIn.enabled(),
         googleSignIn: emailSignIn.googleEnabled(),
+        googleOnly: false,
         passwordSignIn: true,
       });
       const secure = requestOrigin(req)?.startsWith("https://") === true;
@@ -106,9 +116,15 @@ export function createAccountAuthHandler(deps: AccountAuthDeps): (ctx: AccountAu
       return true;
     }
 
-    if (isEmailStart && !emailSignIn.enabled()) {
-      json(res, 404, { error: "email sign-in is not set up on this server; use a pairing code" });
-      return true;
+    if (isEmailStart) {
+      if (isGoogleOnly()) {
+        json(res, 403, { error: GOOGLE_ONLY_ERROR });
+        return true;
+      }
+      if (!emailSignIn.enabled()) {
+        json(res, 404, { error: "email sign-in is not set up on this server; use a pairing code" });
+        return true;
+      }
     }
 
     const body = await readBody(req);
@@ -127,6 +143,10 @@ export function createAccountAuthHandler(deps: AccountAuthDeps): (ctx: AccountAu
     const accessToken = typeof body?.accessToken === "string" ? body.accessToken.trim() : "";
     const code = typeof body?.code === "string" ? body.code : "";
     const label = typeof body?.label === "string" ? body.label : "";
+    if (!accessToken && isGoogleOnly()) {
+      json(res, 403, { error: GOOGLE_ONLY_ERROR });
+      return true;
+    }
     if (accessToken ? !emailSignIn.googleEnabled() && !emailSignIn.enabled() : !emailSignIn.enabled()) {
       json(res, 404, { error: "email sign-in is not set up on this server; use a pairing code" });
       return true;
@@ -145,11 +165,13 @@ export function createAccountAuthHandler(deps: AccountAuthDeps): (ctx: AccountAu
       userId: verified.userId,
       email: verified.email,
     });
+    const restrictedToGoogle = isGoogleOnly();
     const environment = environmentDescriptor({
       ...environmentBase(),
-      emailSignIn: true,
+      emailSignIn: !restrictedToGoogle && emailSignIn.enabled(),
       googleSignIn: emailSignIn.googleEnabled(),
-      passwordSignIn: passwordSignIn.enabled(),
+      googleOnly: restrictedToGoogle,
+      passwordSignIn: !restrictedToGoogle && passwordSignIn.enabled(),
     });
     const secure = requestOrigin(req)?.startsWith("https://") === true;
     res.setHeader("set-cookie", serializeSessionCookie(sessionCookie, issued.token, { secure, maxAgeSeconds: cookieMaxAgeSeconds(issued.session) }));
