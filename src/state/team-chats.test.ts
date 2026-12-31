@@ -10,7 +10,7 @@ vi.mock("./api", () => ({
 }));
 
 import { openBot } from "./thread-navigation";
-import { openOwnTeamChat, ownChatOf, setTeamChats } from "./team-chats";
+import { nextPersonalAutoOpenKey, openOwnTeamChat, ownChatOf, setTeamChats } from "./team-chats";
 
 const MEMBER = { teamId: "team-acme", member: true }, ADMIN = { teamId: "team-acme", member: false };
 const scout = (tasks: Array<Record<string, unknown>>) => ({ id: "scout", threadId: "scout-main", mainThreadId: "scout-main", tasks: [{ threadId: "scout-main", createdAt: 1 }, ...tasks] as never });
@@ -72,4 +72,23 @@ it("a Member's existing conversation opens with no request; a refusal shows as a
   openBot(dispatch, scout([{ threadId: "ada-chat", private: true, createdAt: 5 }]), false);
   expect(dispatch.mock.calls.map(([action]) => action), "the bot's main chat, as before").toEqual([{ type: "select", id: "scout" }]);
   expect(openOwnTeamChat(dispatch, scout([]), () => {})).toBe(false);
+});
+
+it("never loops personal auto-open when already on own thread or after an attempt", () => {
+  const personal = { teamId: "personal", member: false, personal: true as const, opened: ["ada-chat"] };
+  const botOnShared = { id: "fig", threadId: "fig-shared", tasks: [{ threadId: "ada-chat", private: true, createdAt: 5 }] };
+  const botOnOwn = { id: "fig", threadId: "ada-chat", tasks: [{ threadId: "ada-chat", private: true, createdAt: 5 }] };
+  const botWithoutChat = { id: "fig", threadId: "fig-shared", tasks: [] };
+
+  expect(nextPersonalAutoOpenKey(botOnOwn, personal, 1, new Set())).toBeNull();
+  const attempted = new Set<string>();
+  const switchKey = nextPersonalAutoOpenKey(botOnShared, personal, 1, attempted);
+  expect(switchKey).toBe("fig:ada-chat:1");
+  attempted.add(switchKey!);
+  expect(nextPersonalAutoOpenKey({ ...botOnShared }, personal, 1, attempted)).toBeNull();
+
+  const createKey = nextPersonalAutoOpenKey(botWithoutChat, { ...personal, opened: [] }, 1, attempted);
+  expect(createKey).toBe("fig:create:1");
+  attempted.add(createKey!);
+  expect(nextPersonalAutoOpenKey({ ...botWithoutChat }, { ...personal, opened: [] }, 1, attempted)).toBeNull();
 });

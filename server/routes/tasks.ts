@@ -197,7 +197,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler {
       if (auth.kind === "session") threadStarters.set(task.threadId, actorKey(auth));
       const updatedBot = store.bot(bot.id)!;
       const personalModel = personalWeb && deps.resolvePersonalBotModel ? await deps.resolvePersonalBotModel(auth, bot.id) : undefined;
-      const responseBot = personalWeb ? { ...publicBot(updatedBot), threadId: task.threadId, ...(personalModel ? { modelSelection: personalModel } : {}) } : publicBot(updatedBot);
+      const responseBot = personalWeb ? { ...publicBot(updatedBot), threadId: task.threadId, mainThreadId: task.threadId, ...(personalModel ? { modelSelection: personalModel } : {}) } : publicBot(updatedBot);
       const responseTask = wireTask(task, personalModel ?? updatedBot.modelSelection);
       return json(res, 201, { bot: responseBot, task: personalWeb ? { ...responseTask, private: true as const } : responseTask });
     }

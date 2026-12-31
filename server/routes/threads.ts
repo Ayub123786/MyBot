@@ -96,14 +96,14 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
             : rawTasks;
           const modelPatch = personalModel ? { modelSelection: personalModel } : {};
           if (latest) {
-            return memberBot({ ...wired, ...modelPatch, threadId: latest.threadId, tasks, ...messagePage(latest.threadId, limit) }, visible);
+            return memberBot({ ...wired, ...modelPatch, mainThreadId: latest.threadId, threadId: latest.threadId, tasks, ...messagePage(latest.threadId, limit) }, visible);
           }
           const mainOwner = personalThreadOwner(bot.threadId);
           const foreignMain = Boolean(mainOwner && mainOwner !== personalPerson);
           const page = foreignMain
             ? { messages: [], activeLeafId: null, hasMore: false, busy: false, runningTurnId: undefined, lastError: undefined }
             : messagePage(bot.threadId, limit);
-          return memberBot({ ...wired, ...modelPatch, tasks, ...page }, visible);
+          return memberBot({ ...wired, ...modelPatch, mainThreadId: undefined, tasks, ...page }, visible);
         }),
         botQueuedMessages: visible.everything ? queued : Object.fromEntries(Object.entries(queued).filter(([threadId]) => visible.thread(threadId))),
         sections: visible.sections(store.sections),

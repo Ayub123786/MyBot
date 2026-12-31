@@ -50,6 +50,23 @@ export function ownChatOf(bot: BotLike, team: TeamChats): string | null {
   return newest(team.member ? own : own.filter((task) => opened.has(task.threadId)))?.threadId ?? null;
 }
 
+/**
+ * Returns a deduplication key when personal web mode needs an automatic open/switch,
+ * or null when already on the user's own chat (prevents render/failure retry loops).
+ */
+export function nextPersonalAutoOpenKey(
+  bot: BotLike & { threadId?: string },
+  team: TeamChats | null,
+  epoch: number,
+  attempted: ReadonlySet<string>,
+): string | null {
+  if (!team?.personal) return null;
+  const own = ownChatOf(bot, team);
+  if (own && bot.threadId === own) return null;
+  const key = `${bot.id}:${own ?? "create"}:${epoch}`;
+  return attempted.has(key) ? null : key;
+}
+
 const making = new Set<string>();
 /** On a team: opens the person's own conversation with `bot` through `open`, or makes it and opens it. False anywhere
  * else, so the caller opens the bot as it always has. */

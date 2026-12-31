@@ -30,7 +30,7 @@ import { AppNotices } from "@/components/AppNotices";
 import { CloudAsleepStrip } from "@/components/CloudAsleepStrip";
 import { CloudSendStrip } from "@/components/CloudSendStrip";
 import { HomeLine } from "@/components/HomeLine";
-import { subscribeTeamChats, teamChats, useTeamChats } from "@/state/team-chats";
+import { nextPersonalAutoOpenKey, subscribeTeamChats, teamChats, useTeamChats } from "@/state/team-chats";
 import { CloudAddDialog } from "@/components/CloudAddDialog";
 import { CloudHowTo } from "@/components/CloudHowTo";
 import { DesktopCapabilitiesProvider, useCaptionChrome, useDesktopCapabilities, WindowDragStrip } from "@/components/DesktopCapabilities";
@@ -123,9 +123,13 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const loading = loadingLine({ connected: state.connected, hydrated: state.hydrated === true, developer: import.meta.env.DEV });
   const group = state.groups.find((g) => g.id === state.selectedId);
   const bot = group ? undefined : (state.bots.find((b) => b.id === state.selectedId) ?? state.bots[0]);
+  const personalOpenedRef = useRef(new Set<string>());
   useEffect(() => {
     if (!state.hydrated || state.activeView !== "chat" || !bot) return;
-    if (teamChats()?.personal) openBot(dispatch, bot, showThreads);
+    const attemptKey = nextPersonalAutoOpenKey(bot, teamChats(), personalChatEpoch, personalOpenedRef.current);
+    if (!attemptKey) return;
+    personalOpenedRef.current.add(attemptKey);
+    openBot(dispatch, bot, showThreads);
   }, [state.hydrated, state.activeView, bot, personalChatEpoch, dispatch, showThreads]);
   const notificationFeed = useNotificationFeed() && !remoteClient;
   const sidePanelOpen = (Boolean(bot) && (state.settingsOpen || state.computerOpen || state.inspectorOpen || state.activityOpen)) || (notificationFeed && state.notificationsOpen);
