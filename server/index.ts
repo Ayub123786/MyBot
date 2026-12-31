@@ -787,7 +787,7 @@ bindDecisionRetention(() => decisionRetentionDays(cfg.decisions?.retentionDays))
 bindSafetyFloor(() => cfg);
 const decider = createDecider({ config: () => cfg, dataDir: DATA_DIR });
 const customDomainVerifier = createCustomDomainVerifier({ environmentId: ENVIRONMENT_ID });
-const emailSignIn = createEmailSignIn({ allow: signInAllowList }); const personalChatsEnabled = !CLOUD_HOME && !HOSTED_WORKSPACE && (emailSignIn.googleEnabled() || process.env.OMB_ISOLATE_USER_CHATS === "1"); const personalChatDeps = () => ({ starters: threadStarters, messagesFor: (id: string) => store.messagesFor(id), groupByThread: (id: string) => store.groupByThread(id), nobodyKey: CLOUD_NOBODY_KEY }); const { resolveForAuth: resolveModelForAuth, setPersonalBotModel, turnLookup: personalModelDeps } = createPersonalModelHelpers({ enabled: personalChatsEnabled, userKeys, fetchPersonalCatalog, readCompatBaseUrl: () => cfg.openaiCompat?.url ?? "", describeInstances: () => registry.describe(), liveInstances: () => registry.instances().map((inst) => ({ instanceId: inst.instanceId, driverKind: inst.driverKind, models: inst.models, snapshot: registry.lastSnapshot(inst.instanceId) })), starters: threadStarters, messagesFor: (id) => store.messagesFor(id), nobodyKey: () => CLOUD_NOBODY_KEY });
+const emailSignIn = createEmailSignIn({ allow: signInAllowList }); const personalChatsEnabled = !CLOUD_HOME && !HOSTED_WORKSPACE && (emailSignIn.googleEnabled() || process.env.OMB_ISOLATE_USER_CHATS === "1"); const personalChatDeps = () => ({ starters: threadStarters, messagesFor: (id: string) => store.messagesFor(id), groupByThread: (id: string) => store.groupByThread(id), nobodyKey: CLOUD_NOBODY_KEY }); const { resolveForAuth: resolveModelForAuth, setPersonalBotModel, turnLookup: personalModelDeps } = createPersonalModelHelpers({ enabled: personalChatsEnabled, userKeys, fetchPersonalCatalog, readCompatBaseUrl: () => cfg.openaiCompat?.url ?? "", describeInstances: () => registry.describe(), liveInstances: () => registry.instances().map((inst) => ({ instanceId: inst.instanceId, driverKind: inst.driverKind, models: inst.models, snapshot: registry.lastSnapshot(inst.instanceId) })), starters: threadStarters, messagesFor: (id) => store.messagesFor(id), activeLeaf: (id) => store.activeLeaf(id), nobodyKey: () => CLOUD_NOBODY_KEY });
 const passwordSignIn = createPasswordSignIn();
 const accountAuthHandler = createAccountAuthHandler({
   cloudHome: Boolean(CLOUD_HOME), hostedWorkspace: HOSTED_WORKSPACE, remoteAccessRefusal: () => managedPolicy.remoteAccessRefusal(),
@@ -13238,7 +13238,7 @@ ROUTES.push(createBotCreateRoutes({
   maxWorkspaceBots: MAX_WORKSPACE_BOTS, cloudOwnerKey: CLOUD_OWNER_KEY,
   hostedModels, cloudRoutineAuthors,
   routines: () => routines,
-  storedAvatarExists, defaultSelection, checkedModelSelection, cloudOwnerSession, wireBot, personalChatsEnabled, resolvePersonalBotModel: async (auth, botId) => (await resolveModelForAuth(auth))(botId), setPersonalBotModel,
+  storedAvatarExists, defaultSelection, checkedModelSelection, cloudOwnerSession, wireBot, personalChatsEnabled, resolvePersonalBotModel: async (auth, botId) => (await resolveModelForAuth(auth))(botId), setPersonalBotModel, recordPersonalThreadStarter: (auth, threadId) => { if (auth.kind === "session") threadStarters.set(threadId, actorKey(auth)); },
 }));
 ROUTES.push(createBotSettingsRoutes({
   store, cfg, registry, commandAllowlist, commandAllowlistDrivers: COMMAND_ALLOWLIST_DRIVERS,

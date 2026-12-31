@@ -132,6 +132,7 @@ export interface PersonalModelLookup {
   resolveBotModel(owner: string | null, botId: string, instances: ReadonlyArray<{ instanceId: string; driverKind?: string; models?: ModelCatalog; snapshot?: unknown; url?: string }>): ModelSelection;
   starters: { get(threadId: string): string | undefined };
   messagesFor: (threadId: string) => ReadonlyArray<{ role?: string; kind?: string; text?: string; sender?: { id?: string } }>;
+  activeLeaf?: (threadId: string) => string | null;
   nobodyKey: string;
   instances: () => ReadonlyArray<{ instanceId: string; driverKind?: string; models?: ModelCatalog; snapshot?: unknown; url?: string }>;
 }
@@ -212,7 +213,12 @@ export function personalSseFrame(
     ...(own?.latest ? { threadId: own.latest.threadId, mainThreadId: own.latest.threadId } : { mainThreadId: undefined }),
     ...(wrongMessages
       ? own?.latest
-        ? { messages: deps.messagesFor(own.latest.threadId), activeLeafId: null, hasMore: false }
+        ? (() => {
+            const ownMsgs = deps.messagesFor(own.latest.threadId);
+            const slice = ownMsgs.slice(-50);
+            const leaf = deps.activeLeaf ? deps.activeLeaf(own.latest.threadId) : ((slice.at(-1) as { id?: string } | undefined)?.id ?? null);
+            return { messages: slice, activeLeafId: leaf, hasMore: ownMsgs.length > slice.length };
+          })()
         : { messages: [], activeLeafId: null, hasMore: false, busy: false, runningTurnId: undefined, lastError: undefined }
       : {}),
   };
@@ -251,12 +257,12 @@ export function createPersonalModelHelpers(deps: {
   liveInstances: () => ReadonlyArray<{ instanceId: string; driverKind?: string; models?: ModelCatalog; snapshot?: unknown; url?: string }>;
   starters: { get(threadId: string): string | undefined };
   messagesFor: (threadId: string) => ReadonlyArray<{ role?: string; sender?: { id?: string } }>;
+  activeLeaf?: (threadId: string) => string | null;
   nobodyKey: () => string;
 }) {
   const resolveForAuth = async (auth: RequestAuth) => {
     const owner = userKeyOwner(auth);
-    const raw = await deps.describeInstances();
-    if (owner) await deps.userKeys.refreshCatalogs(owner, deps.fetchPersonalCatalog, { readCompatBaseUrl: deps.readCompatBaseUrl });
+    const raw = deps.liveInstances();
     const projected = owner ? deps.userKeys.projectInstances(owner, raw) : raw;
     return (botId: string) => deps.userKeys.resolveBotModel(owner, botId, projected);
   };
@@ -271,6 +277,7 @@ export function createPersonalModelHelpers(deps: {
     resolveBotModel: (o, b, list) => deps.userKeys.resolveBotModel(o, b, list),
     starters: deps.starters,
     messagesFor: deps.messagesFor,
+    ...(deps.activeLeaf ? { activeLeaf: deps.activeLeaf } : {}),
     nobodyKey: deps.nobodyKey(),
     instances: deps.liveInstances,
   });

@@ -47,7 +47,7 @@ const newest = (tasks: TaskLike[]) => [...tasks].sort((a, b) => (b.updatedAt ?? 
 export function ownChatOf(bot: BotLike, team: TeamChats): string | null {
   const own = (bot.tasks ?? []).filter(ownKind);
   const opened = new Set(team.opened ?? []);
-  return newest(team.member ? own : own.filter((task) => opened.has(task.threadId)))?.threadId ?? null;
+  return newest(team.member || team.personal ? own : own.filter((task) => opened.has(task.threadId)))?.threadId ?? null;
 }
 
 /**

@@ -38,6 +38,7 @@ export interface BotCreateRouteDeps {
   defaultSelection(): Promise<ModelSelection>;
   resolvePersonalBotModel?(auth: RequestAuth, botId: string): Promise<ModelSelection>;
   setPersonalBotModel?(auth: RequestAuth, botId: string, selection: ModelSelection): void;
+  recordPersonalThreadStarter?(auth: RequestAuth, threadId: string): void;
   checkedModelSelection(raw: unknown, current?: { selection: ModelSelection; busy: boolean }, requireAvailableModel?: boolean): ModelSelectionCheck;
   cloudOwnerSession(auth: RequestAuth): boolean;
   wireBot(bot: BotRecord): WireBot;
@@ -72,7 +73,7 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
     store, cfg, presetStore, orgInstallStatuses,
     hostedWorkspace: HOSTED_WORKSPACE, hostedFullAccessRefusal: HOSTED_FULL_ACCESS_REFUSAL, desktopManaged: DESKTOP_MANAGED,
     maxWorkspaceBots: MAX_WORKSPACE_BOTS, cloudOwnerKey: CLOUD_OWNER_KEY,
-    personalChatsEnabled, resolvePersonalBotModel, setPersonalBotModel,
+    personalChatsEnabled, resolvePersonalBotModel, setPersonalBotModel, recordPersonalThreadStarter,
     hostedModels, cloudRoutineAuthors,
     storedAvatarExists, defaultSelection, checkedModelSelection, cloudOwnerSession, wireBot,
   } = deps;
@@ -246,8 +247,11 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
         try { routines!.update(routine.id, { enabled: true }); }
         catch { warnings.push(`Bot created; routine ${routine.id} could not be activated.`); }
       }
-      if (personalWeb && setPersonalBotModel && selection.instanceId && selection.model) {
-        setPersonalBotModel(auth, bot.id, selection);
+      if (personalWeb) {
+        recordPersonalThreadStarter?.(auth, bot.threadId);
+        if (setPersonalBotModel && selection.instanceId && selection.model) {
+          setPersonalBotModel(auth, bot.id, selection);
+        }
       }
       return json(res, 201, {
         ...(warnings.length ? { warnings } : {}),

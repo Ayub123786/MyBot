@@ -91,4 +91,6 @@ it("never loops personal auto-open when already on own thread or after an attemp
   expect(createKey).toBe("fig:create:1");
   attempted.add(createKey!);
   expect(nextPersonalAutoOpenKey({ ...botWithoutChat }, { ...personal, opened: [] }, 1, attempted)).toBeNull();
+
+  expect(ownChatOf(botOnShared, { ...personal, opened: [] })).toBe("ada-chat");
 });
